@@ -1,0 +1,35 @@
+# Daily encrypted PostgreSQL backup (Vercel functions cannot run pg_dump).
+# Repository secrets needed: DATABASE_URL_UNPOOLED (direct, non-pooled connection string) and BACKUP_PASSPHRASE.
+# Each run stores an encrypted dump as a workflow artifact for 30 days (Actions → this workflow → run → Artifacts).
+# Restore:  gpg -d ikracc-YYYY-MM-DD.dump.gpg > ikracc.dump && pg_restore --clean --if-exists -d "$DATABASE_URL" ikracc.dump
+name: Database backup
+on:
+  schedule: [{ cron: '30 22 * * *' }]   # 02:30 UAE time
+  workflow_dispatch: {}
+permissions: { contents: read }
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+      - name: Dump and encrypt
+        env:
+          DB: ${{ secrets.DATABASE_URL_UNPOOLED }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          test -n "$DB" && test -n "$PASS" || { echo "Set DATABASE_URL_UNPOOLED and BACKUP_PASSPHRASE secrets"; exit 1; }
+          F="ikracc-$(date -u +%F).dump"
+          /usr/lib/postgresql/17/bin/pg_dump --format=custom --no-owner --file="$F" "$DB"
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" --symmetric --cipher-algo AES256 -o "$F.gpg" "$F"
+          rm "$F"
+          ls -l "$F.gpg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ github.run_id }}
+          path: '*.dump.gpg'
+          retention-days: 30

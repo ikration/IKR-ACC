@@ -1,0 +1,14 @@
+import { runRecurring } from '@/lib/recurring';
+import { audit } from '@/lib/audit';
+
+// Called once a day by Vercel Cron (vercel.json). Vercel sends "Authorization: Bearer $CRON_SECRET".
+// Safe to call more than once: recurring drafts are created at most once per template per month.
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: Request) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`) return new Response('Unauthorized', { status: 401 });
+  const r = await runRecurring();
+  await audit({ entity: 'system', action: 'daily_cron', reason: `${r.created} recurring draft(s) created${r.errors.length ? '; ' + r.errors.join('; ') : ''}` });
+  return Response.json(r);
+}

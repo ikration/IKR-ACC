@@ -334,13 +334,15 @@ export async function moveUndistributed(u: User, id: number, toType: 'purchase' 
   return createEntry(u, input, [], { source_txn_id: id });
 }
 
-const MAX_FILE = 10 * 1024 * 1024;
+// Vercel functions accept request bodies up to 4.5 MB by default, so keep uploads under that there.
+export const MAX_MB = Number(process.env.MAX_UPLOAD_MB || (process.env.VERCEL ? 4 : 10));
+const MAX_FILE = MAX_MB * 1024 * 1024;
 const OK_MIME = /^(application\/pdf|image\/(png|jpe?g|gif|webp|heic))$/;
 
 async function saveFiles(c: PoolClient, txnId: number, files: File[], userId: number) {
   for (const f of files) {
     if (!f || typeof f === 'string' || !f.size) continue;
-    if (f.size > MAX_FILE) throw new ValidationError(`${f.name} is larger than 10 MB.`);
+    if (f.size > MAX_FILE) throw new ValidationError(`${f.name} is larger than ${MAX_MB} MB. Compress or scan it at a lower resolution.`);
     if (!OK_MIME.test(f.type)) throw new ValidationError(`${f.name}: only PDF or image files can be attached.`);
     const buf = Buffer.from(await f.arrayBuffer());
     await q('INSERT INTO attachments(transaction_id, filename, mime, size, data, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6)',

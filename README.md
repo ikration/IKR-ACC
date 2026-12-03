@@ -49,6 +49,36 @@ Re-importing with “Replace” swaps only previously imported entries; entries 
 
 Verified on the four supplied workbooks: 37/37 Overview figures match, and the Xoom test case passes.
 
+## Deploy on Vercel (with Neon Postgres)
+
+The app is ready for Vercel as is. Database migrations and the seed run automatically on every deploy (`vercel-build`), recurring entries run from a Vercel cron, and backups run from GitHub Actions.
+
+1. **Import the repo.** In Vercel: Add New → Project → import `ikration/ikr-acc`. Framework: Next.js (detected). Leave build settings at their defaults.
+2. **Add the database.** In the project: Storage → Create → **Neon** (Postgres). Pick the region closest to you (for UAE: `aws-eu-central-1` Frankfurt or `aws-ap-south-1` Mumbai). Connect it to all environments. This sets `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (used for migrations and backups).
+3. **Match the function region** to the database: Settings → Functions → Function Region (e.g. `fra1` for Frankfurt, `bom1` for Mumbai).
+4. **Environment variables** (Settings → Environment Variables, Production):
+
+   | Variable | Value |
+   |---|---|
+   | `SEED_ADMIN_EMAIL` | the first admin's real email |
+   | `SEED_ADMIN_PASSWORD` | a strong temporary password (changed on first login) |
+   | `CRON_SECRET` | a random string of 32+ characters (`openssl rand -hex 32`) |
+   | `APP_URL` | your final URL, e.g. `https://accounts.example.com` (optional; defaults to the Vercel production domain) |
+   | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | optional, for password-reset emails |
+   | `ANTHROPIC_API_KEY` | optional, turns on the AI assistant |
+   | `VERCEL_SUPPORT_LARGE_REQUEST_BODY=1` and `MAX_UPLOAD_MB=10` | optional, only if attachments over 4 MB are needed |
+
+5. **Deploy.** The first build creates the tables, roles, partners, ADCB/Cash accounts and the 4 projects.
+6. **Log in** with the seed admin, change the password, enrol 2FA, then go to **Import** and upload the 4 project workbooks. The import page shows the Overview check for each project; Xoom must show balance to pay 0.00 for both partners.
+7. **Create users** under Admin → Users (Maker, Checker, Viewer), each with 2FA.
+8. **Backups.** In GitHub: Settings → Secrets and variables → Actions → add `DATABASE_URL_UNPOOLED` (copy from Vercel) and `BACKUP_PASSPHRASE`. The `db-backup` workflow then runs daily and keeps 30 days of GPG-encrypted dumps as workflow artifacts. Neon also keeps its own point-in-time history.
+9. **Custom domain** (optional): Settings → Domains.
+
+Notes for Vercel:
+- The cron (`vercel.json`) calls `/api/cron/daily` at 01:00 UTC (05:00 Dubai) to create recurring drafts. Vercel only runs crons on the production deployment.
+- Attachments are stored in Postgres. Vercel caps a request at 4.5 MB, so the default limit there is 4 MB per file.
+- Sessions, lockout and audit all live in the database, so the app needs no other storage.
+
 ## Configuration (`.env`)
 
 | Variable | Purpose |

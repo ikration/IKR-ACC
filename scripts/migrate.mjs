@@ -4,7 +4,7 @@ import path from 'node:path';
 import pg from 'pg';
 import { loadEnv } from './env.mjs';
 loadEnv();
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+const client = new pg.Client({ connectionString: process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL });
 await client.connect();
 await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
 const dir = path.resolve('db/migrations');

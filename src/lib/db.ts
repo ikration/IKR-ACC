@@ -1,5 +1,6 @@
 import 'server-only';
 import pg from 'pg';
+import { attachDatabasePool } from '@vercel/functions';
 
 // NUMERIC -> JS number (amounts are kept to 6 dp in the DB; JS doubles are fine for this scale)
 pg.types.setTypeParser(1700, (v) => (v === null ? null : parseFloat(v)));
@@ -9,8 +10,16 @@ pg.types.setTypeParser(20, (v) => (v === null ? null : parseInt(v, 10)));
 pg.types.setTypeParser(1082, (v) => v);
 
 const g = globalThis as unknown as { __pool?: pg.Pool };
+const onVercel = !!process.env.VERCEL;
 export const pool: pg.Pool =
-  g.__pool ?? new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
+  g.__pool ??
+  new pg.Pool({
+    connectionString: process.env.DATABASE_URL,
+    // serverless: keep few connections per instance and release idle ones quickly (use the pooled Neon URL)
+    max: Number(process.env.PG_POOL_MAX || (onVercel ? 3 : 10)),
+    idleTimeoutMillis: onVercel ? 5_000 : 30_000,
+  });
+if (!g.__pool && onVercel) attachDatabasePool(pool);
 g.__pool = pool;
 
 export type Db = pg.Pool | pg.PoolClient;

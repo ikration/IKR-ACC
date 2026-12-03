@@ -23,8 +23,8 @@ const TYPES: [string, string][] = [
 const r2 = (n: number) => Math.sign(n) * Math.round(Math.abs(n) * 100 + 1e-9) / 100;
 const fmt = (n: number) => r2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function EntryForm({ lk, initial, action, submitLabel, today }: {
-  lk: EntryLookups; initial: EntryValues; action: (s: EntryState, fd: FormData) => Promise<EntryState>; submitLabel: string; today: string;
+export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 }: {
+  lk: EntryLookups; initial: EntryValues; action: (s: EntryState, fd: FormData) => Promise<EntryState>; submitLabel: string; today: string; maxMb?: number;
 }) {
   const [state, formAction, busy] = useActionState(action, undefined);
   const [type, setType] = useState(initial.type || 'purchase');
@@ -263,7 +263,7 @@ export function EntryForm({ lk, initial, action, submitLabel, today }: {
         <textarea id="comments" name="comments" defaultValue={initial.comments || ''} placeholder="Cheque no., invoice no., notes" />
       </div>
       <div className="field">
-        <label htmlFor="files">Attach receipt / invoice (PDF or image, max 10 MB each)</label>
+        <label htmlFor="files">Attach receipt / invoice (PDF or image, max {maxMb} MB each)</label>
         <input id="files" name="files" type="file" multiple accept="application/pdf,image/*" />
       </div>
       <div className="actions">

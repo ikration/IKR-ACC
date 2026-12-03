@@ -7,7 +7,7 @@ import { runRecurring } from './recurring';
 const g = globalThis as unknown as { __sched?: boolean };
 
 export function startScheduler() {
-  if (g.__sched) return;
+  if (g.__sched || process.env.VERCEL) return; // on Vercel the daily cron route does this (vercel.json)
   g.__sched = true;
   const tick = async () => {
     try {

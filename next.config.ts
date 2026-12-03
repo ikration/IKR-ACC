@@ -4,6 +4,8 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ['pg', 'pdfkit', 'exceljs', 'nodemailer', 'bcryptjs'],
   experimental: { serverActions: { bodySizeLimit: '15mb' } },
   poweredByHeader: false,
+  // pdfkit reads its built-in font metrics from disk at runtime; make sure they are deployed with the report route
+  outputFileTracingIncludes: { '/api/reports/[name]': ['./node_modules/pdfkit/js/data/**'] },
   async headers() {
     return [
       {

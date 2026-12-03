@@ -1,3 +1,4 @@
+import { MAX_MB } from '@/lib/txn';
 import { requireUser } from '@/lib/auth';
 import { canMake } from '@/lib/perms';
 import { entryLookups } from '@/lib/entrylookups';
@@ -21,7 +22,7 @@ export default async function NewEntry({ searchParams }: { searchParams: Promise
     <>
       <PageHead title="New entry" sub={sp.prefill ? 'Filled in by the AI assistant. Check every field before saving.' : 'Choose the type; the fields change to match.'} />
       {sp.prefill && <div className="alert info">The assistant only fills the form. Nothing is saved until you press Save, and a checker still has to approve it.</div>}
-      <EntryForm lk={lk} initial={initial} action={createEntryAction} submitLabel="Save as pending" today={todayISO()} />
+      <EntryForm lk={lk} initial={initial} action={createEntryAction} submitLabel="Save as pending" today={todayISO()} maxMb={MAX_MB} />
     </>
   );
 }

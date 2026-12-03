@@ -12,10 +12,12 @@
     "recurring": "node --conditions=react-server --import tsx scripts/run-recurring.ts",
     "backup": "bash scripts/backup.sh",
     "import:xlsx": "node --conditions=react-server --import tsx scripts/import-xlsx.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "vercel-build": "node scripts/migrate.mjs && npm run db:seed && next build"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
+    "@vercel/functions": "^3.12.1",
     "bcryptjs": "^3.0.3",
     "exceljs": "^4.4.0",
     "next": "^16.5.0",
