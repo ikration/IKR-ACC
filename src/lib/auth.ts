@@ -1,0 +1,127 @@
+import 'server-only';
+import crypto from 'node:crypto';
+import { cookies, headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { q, q1 } from './db';
+import { getSettings } from './settings';
+import { sha256 } from './passwords';
+import { PermissionError } from './errors';
+import type { User } from './types';
+export type { User, Role } from './types';
+export { PermissionError } from './errors';
+export { sha256, hashPassword, checkPassword, passwordProblem } from './passwords';
+
+export const SESSION_COOKIE = 'ikr_session';
+
+export async function clientIp(): Promise<string> {
+  const h = await headers();
+  return (h.get('x-forwarded-for') || '').split(',')[0].trim() || h.get('x-real-ip') || '';
+}
+
+export async function createSession(userId: number, mfaPending: boolean) {
+  const s = await getSettings();
+  const token = crypto.randomBytes(32).toString('base64url');
+  const h = await headers();
+  await q(
+    `INSERT INTO sessions(id, user_id, mfa_pending, expires_at, ip, user_agent)
+     VALUES ($1,$2,$3, now() + ($4 || ' hours')::interval, $5, $6)`,
+    [sha256(token), userId, mfaPending, String(s.session_max_hours), await clientIp(), (h.get('user-agent') || '').slice(0, 300)],
+  );
+  const jar = await cookies();
+  jar.set(SESSION_COOKIE, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production' && !process.env.ALLOW_HTTP_COOKIES,
+    path: '/',
+    maxAge: s.session_max_hours * 3600,
+  });
+}
+
+export async function destroySession() {
+  const jar = await cookies();
+  const t = jar.get(SESSION_COOKIE)?.value;
+  if (t) await q('DELETE FROM sessions WHERE id=$1', [sha256(t)]);
+  jar.delete(SESSION_COOKIE);
+}
+
+type SessionRow = { user_id: number; mfa_pending: boolean; idle_ok: boolean; id: string };
+
+async function currentSession(): Promise<SessionRow | null> {
+  const jar = await cookies();
+  const t = jar.get(SESSION_COOKIE)?.value;
+  if (!t) return null;
+  const s = await getSettings();
+  const row = await q1<SessionRow>(
+    `SELECT id, user_id, mfa_pending, (last_seen_at > now() - ($2 || ' minutes')::interval) AS idle_ok
+       FROM sessions WHERE id=$1 AND expires_at > now()`,
+    [sha256(t), String(s.session_idle_minutes)],
+  );
+  if (!row) return null;
+  if (!row.idle_ok) {
+    await q('DELETE FROM sessions WHERE id=$1', [row.id]);
+    return null;
+  }
+  return row;
+}
+
+export async function loadUser(userId: number): Promise<User | null> {
+  const u = await q1<any>(
+    `SELECT u.*, COALESCE(array_agg(DISTINCT r.code) FILTER (WHERE r.code IS NOT NULL), '{}') AS roles,
+            COALESCE(array_agg(DISTINCT up.project_id) FILTER (WHERE up.project_id IS NOT NULL), '{}') AS project_ids
+       FROM users u
+       LEFT JOIN user_roles ur ON ur.user_id = u.id
+       LEFT JOIN roles r ON r.id = ur.role_id
+       LEFT JOIN user_projects up ON up.user_id = u.id
+      WHERE u.id = $1 AND u.active
+      GROUP BY u.id`,
+    [userId],
+  );
+  if (!u) return null;
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    roles: u.roles,
+    restrictProjects: u.restrict_projects,
+    projectIds: u.project_ids,
+    totpEnabled: u.totp_enabled,
+    mustChangePassword: u.must_change_password,
+  };
+}
+
+/** Returns the signed-in user, or null. Touches the session (sliding idle timeout). */
+export async function getUser(): Promise<User | null> {
+  const s = await currentSession();
+  if (!s || s.mfa_pending) return null;
+  await q('UPDATE sessions SET last_seen_at = now() WHERE id=$1', [s.id]);
+  return loadUser(s.user_id);
+}
+
+export async function getPendingMfaUserId(): Promise<number | null> {
+  const s = await currentSession();
+  return s && s.mfa_pending ? s.user_id : null;
+}
+
+export async function completeMfa() {
+  const jar = await cookies();
+  const t = jar.get(SESSION_COOKIE)?.value;
+  if (t) await q('UPDATE sessions SET mfa_pending=false, last_seen_at=now() WHERE id=$1', [sha256(t)]);
+}
+
+/** For pages: redirects to /login if not signed in. */
+export async function requireUser(opts: { allowMustChange?: boolean } = {}): Promise<User> {
+  const u = await getUser();
+  if (!u) {
+    const had = (await cookies()).get(SESSION_COOKIE);
+    redirect(had ? '/login?expired=1' : '/login');
+  }
+  if (u.mustChangePassword && !opts.allowMustChange) redirect('/profile?first=1');
+  return u;
+}
+
+/** For server actions / route handlers: throws instead of redirecting when unauthorised. */
+export async function requireUserApi(): Promise<User> {
+  const u = await getUser();
+  if (!u) throw new PermissionError('Your session has expired. Please sign in again.');
+  return u;
+}
