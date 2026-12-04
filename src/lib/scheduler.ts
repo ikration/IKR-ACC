@@ -22,22 +22,23 @@ export function startScheduler() {
 
 /** pg_dump once a day into BACKUP_DIR, keeping BACKUP_KEEP_DAYS days. */
 async function dailyBackup() {
-  const dir = path.resolve(process.env.BACKUP_DIR || './backups');
+  // turbopackIgnore: the backup folder is chosen at run time; without it the build bundles the whole project into the server
+  const dir = path.resolve(/*turbopackIgnore: true*/ process.env.BACKUP_DIR || './backups');
   if (process.env.BACKUP_DIR === 'off') return;
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
   const today = new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 10);
   const file = path.join(dir, `ikracc-${today}.dump`);
-  if (fs.existsSync(file)) return;
+  if (fs.existsSync(/*turbopackIgnore: true*/ file)) return;
   await new Promise<void>((resolve, reject) => {
     const p = spawn('pg_dump', ['--format=custom', `--file=${file}.part`, process.env.DATABASE_URL!], { stdio: 'inherit' });
     p.on('error', reject);
     p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`pg_dump exited ${code}`))));
   });
-  fs.renameSync(`${file}.part`, file);
+  fs.renameSync(/*turbopackIgnore: true*/ `${file}.part`, file);
   const keep = Number(process.env.BACKUP_KEEP_DAYS || 30);
-  for (const f of fs.readdirSync(dir)) {
+  for (const f of fs.readdirSync(/*turbopackIgnore: true*/ dir)) {
     const m = f.match(/^ikracc-(\d{4}-\d{2}-\d{2})\.dump$/);
-    if (m && (Date.now() - new Date(m[1]).getTime()) / 86400000 > keep) fs.unlinkSync(path.join(dir, f));
+    if (m && (Date.now() - new Date(m[1]).getTime()) / 86400000 > keep) fs.unlinkSync(/*turbopackIgnore: true*/ path.join(dir, f));
   }
   console.log('[backup] wrote', file);
 }

@@ -43,8 +43,7 @@ export async function commitImportAction(fd: FormData) {
     if (!batch) throw new ValidationError('This import was already done or discarded.');
     const accountId = n(fd, 'account_id');
     if (!accountId) throw new ValidationError('Choose the default bank account for receipts and withdrawals.');
-    const count = await commitImport({ projectId: batch.project_id, parsed: batch.parsed, userId: u.id, defaultAccountId: accountId, replace: b(fd, 'replace'), filename: batch.filename });
-    await q(`UPDATE import_batches SET status='committed', committed_at=now() WHERE id=$1`, [id]);
+    const count = await commitImport({ projectId: batch.project_id, parsed: batch.parsed, userId: u.id, defaultAccountId: accountId, replace: b(fd, 'replace'), filename: batch.filename, batchId: batch.id });
     return withMsg(`/import?batch=${id}`, 'ok', `${count} entries imported as approved, tagged "Imported from Excel".`);
   });
 }

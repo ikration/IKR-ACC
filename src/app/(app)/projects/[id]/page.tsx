@@ -1,11 +1,14 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireUser } from '@/lib/auth';
-import { q, q1 } from '@/lib/db';
+import { Suspense } from 'react';
+import { q1 } from '@/lib/db';
 import { partnerSettlement, projectTotals } from '@/lib/ledger';
-import { listTxns } from '@/lib/queries';
+import { masterData, pageTxns } from '@/lib/queries';
 import { canMake, canSeeProject, isAdmin } from '@/lib/perms';
-import { Flash, Money, PageHead, Stat, TxnTable } from '@/components/ui';
+import type { User } from '@/lib/types';
+import { int } from '@/components/Filters';
+import { Flash, Money, PageHead, Pager, SkeletonCards, SkeletonTable, Stat, TxnTable } from '@/components/ui';
 import { CashFlow, SettlementTable } from '@/components/Settlement';
 import { saveProjectAction } from '../../admin/actions';
 
@@ -22,14 +25,21 @@ const COLS: Record<string, string[]> = {
 export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const u = await requireUser();
   const { id } = await params;
+  if (!/^\d{1,9}$/.test(id)) notFound();
   const sp = await searchParams;
   const pid = Number(id);
   if (!canSeeProject(u, pid)) notFound();
-  const project = await q1<any>('SELECT p.*, c.name AS client FROM projects p LEFT JOIN clients c ON c.id=p.client_id WHERE p.id=$1', [pid]);
+  // the header needs only the project row; partners and default splits come from the cached master data
+  const [project, md] = await Promise.all([
+    q1<any>('SELECT p.*, c.name AS client FROM projects p LEFT JOIN clients c ON c.id=p.client_id WHERE p.id=$1', [pid]),
+    masterData(),
+  ]);
   if (!project) notFound();
   const tab = TABS.some((t) => t[0] === sp.tab) || sp.tab === 'settings' ? sp.tab : 'overview';
-  const [tot] = await projectTotals(u, { projectId: pid });
-  const partners = await q<any>('SELECT p.id, p.name, p.short_name, s.sales_pct, s.cost_pct FROM partners p LEFT JOIN project_partner_shares s ON s.partner_id=p.id AND s.project_id=$1 ORDER BY p.sort_order', [pid]);
+  const partners = md.partners.map((p: any) => {
+    const s = md.shares.find((x: any) => x.project_id === pid && x.partner_id === p.id);
+    return { id: p.id, name: p.name, short_name: p.short_name, sales_pct: s?.sales_pct ?? null, cost_pct: s?.cost_pct ?? null };
+  });
   const typ = TABS.find((t) => t[0] === tab)?.[2];
   return (
     <>
@@ -43,16 +53,29 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         {isAdmin(u) && <Link href={`/projects/${pid}?tab=settings`} className={tab === 'settings' ? 'on' : ''}>Settings</Link>}
       </nav>
 
-      {tab === 'overview' && <Overview u={u} pid={pid} tot={tot} />}
-      {typ && <TxnTable rows={await listTxns(u, { projectId: pid, type: typ })} cols={COLS[typ]} partners={partners} empty="No entries on this tab yet." />}
+      {/* each tab loads its own data only when it is opened, with skeletons meanwhile */}
+      <Suspense key={`${tab}:${sp.page ?? ''}`} fallback={tab === 'overview' ? <><SkeletonCards n={4} /><SkeletonTable rows={3} cols={8} /></> : <SkeletonTable rows={10} cols={8} />}>
+        {tab === 'overview' && <Overview u={u} pid={pid} />}
+        {typ && <TabTable u={u} pid={pid} typ={typ} partners={partners} sp={sp} />}
+        {tab === 'settings' && isAdmin(u) && <Settings project={project} partners={partners} clients={md.clients} />}
+      </Suspense>
       {tab === 'undistributed' && <p className="muted small">These costs were paid by a partner for the company but are not yet agreed to be shared. They are kept out of the settlement. Open one and use &quot;Create move request&quot; once the partners agree.</p>}
-      {tab === 'settings' && isAdmin(u) && <Settings project={project} partners={partners} />}
     </>
   );
 }
 
-async function Overview({ u, pid, tot }: { u: any; pid: number; tot: any }) {
-  const { rows } = await partnerSettlement(u, { projectId: pid });
+async function TabTable({ u, pid, typ, partners, sp }: { u: User; pid: number; typ: string; partners: any[]; sp: Record<string, string> }) {
+  const pg = await pageTxns(u, { projectId: pid, type: typ }, int(sp.page) ?? 1, { shares: COLS[typ].includes('shares') });
+  return (
+    <>
+      <TxnTable rows={pg.rows} cols={COLS[typ]} partners={partners} empty="No entries on this tab yet." totals={{ approved: pg.approvedTotal, shares: pg.shareTotals }} />
+      <Pager page={pg.page} pages={pg.pages} count={pg.count} sp={sp} base={`/projects/${pid}`} />
+    </>
+  );
+}
+
+async function Overview({ u, pid }: { u: User; pid: number }) {
+  const [[tot], { rows }] = await Promise.all([projectTotals(u, { projectId: pid }), partnerSettlement(u, { projectId: pid })]);
   return (
     <>
       <div className="grid g4">
@@ -70,8 +93,7 @@ async function Overview({ u, pid, tot }: { u: any; pid: number; tot: any }) {
   );
 }
 
-async function Settings({ project, partners }: { project: any; partners: any[] }) {
-  const clients = await q<any>('SELECT id, name FROM clients ORDER BY name');
+function Settings({ project, partners, clients }: { project: any; partners: any[]; clients: { id: number; name: string }[] }) {
   return (
     <form action={saveProjectAction} className="card">
       <input type="hidden" name="id" value={project.id} />

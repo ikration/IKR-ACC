@@ -11,12 +11,85 @@ export function Status({ s }: { s: string }) {
   return <span className={`badge b-${s}`}>{s.charAt(0).toUpperCase() + s.slice(1)}</span>;
 }
 
+/**
+ * Messages after an action are shown as toasts (see Feedback). A message carrying a link (e.g. a password reset
+ * link the admin must copy) is also kept on the page, because a toast disappears.
+ */
 export function Flash({ sp }: { sp: { ok?: string; err?: string } }) {
+  const keep = (m?: string) => !!m && /https?:\/\//.test(m);
   return (
     <>
-      {sp.ok && <div className="alert ok" role="status">{sp.ok}</div>}
-      {sp.err && <div className="alert err" role="alert">{sp.err}</div>}
+      {keep(sp.ok) && <div className="alert ok" role="status">{sp.ok}</div>}
+      {keep(sp.err) && <div className="alert err" role="alert">{sp.err}</div>}
     </>
+  );
+}
+
+/* ---------- skeletons (shown while a page or tab loads) ---------- */
+export function SkeletonCards({ n = 4, hero }: { n?: number; hero?: boolean }) {
+  return (
+    <>
+      {hero && <div className="card skcard" aria-hidden><span className="sk short" /><span className="sk big" /></div>}
+      <div className="grid g4" aria-hidden>
+        {Array.from({ length: n }, (_, i) => <div key={i} className="card stat skcard"><span className="sk short" /><span className="sk big" /></div>)}
+      </div>
+    </>
+  );
+}
+
+export function SkeletonTable({ rows = 8, cols = 7 }: { rows?: number; cols?: number }) {
+  return (
+    <div className="tablewrap" aria-busy="true" aria-label="Loading">
+      <table>
+        <thead><tr>{Array.from({ length: cols }, (_, i) => <th key={i}><span className="sk" style={{ width: `${50 + ((i * 17) % 40)}%` }} /></th>)}</tr></thead>
+        <tbody>
+          {Array.from({ length: rows }, (_, r) => (
+            <tr key={r} className="skrow">{Array.from({ length: cols }, (_, i) => <td key={i}><span className="sk" style={{ width: `${45 + ((r * 13 + i * 29) % 50)}%` }} /></td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function SkeletonPage({ cards, hero, rows = 10, cols = 7, filters }: { cards?: number; hero?: boolean; rows?: number; cols?: number; filters?: boolean }) {
+  return (
+    <div aria-busy="true">
+      <div className="pagehead"><div style={{ width: '100%' }}><span className="sk h1" /><span className="sk short" /></div></div>
+      {cards ? <SkeletonCards n={cards} hero={hero} /> : null}
+      {filters && <div className="card skcard" aria-hidden><span className="sk" style={{ width: '70%' }} /></div>}
+      <SkeletonTable rows={rows} cols={cols} />
+    </div>
+  );
+}
+
+/** Page links for server-paginated tables; keeps the current filters in the URL. */
+export function Pager({ page, pages, count, sp, base }: { page: number; pages: number; count: number; sp: Record<string, string>; base: string }) {
+  if (count === 0) return null;
+  const href = (p: number) => {
+    const u = new URLSearchParams(Object.entries(sp).filter(([k, v]) => v && !['ok', 'err', 'page'].includes(k)));
+    if (p > 1) u.set('page', String(p));
+    const qs = u.toString();
+    return qs ? `${base}?${qs}` : base;
+  };
+  const from = (page - 1) * 50 + 1, to = Math.min(page * 50, count);
+  const nums = [...new Set([1, page - 2, page - 1, page, page + 1, page + 2, pages])].filter((p) => p >= 1 && p <= pages).sort((a, b) => a - b);
+  return (
+    <div className="pager">
+      <span className="muted small">{from.toLocaleString()}–{to.toLocaleString()} of {count.toLocaleString()} entries</span>
+      {pages > 1 && (
+        <div className="links">
+          <Link prefetch={false} href={href(page - 1)} className={page <= 1 ? 'off' : ''} aria-disabled={page <= 1}>‹ Prev</Link>
+          {nums.map((p, i) => (
+            <span key={p} style={{ display: 'contents' }}>
+              {i > 0 && p - nums[i - 1] > 1 && <span className="muted">…</span>}
+              {p === page ? <span className="cur">{p}</span> : <Link prefetch={false} href={href(p)}>{p}</Link>}
+            </span>
+          ))}
+          <Link prefetch={false} href={href(page + 1)} className={page >= pages ? 'off' : ''} aria-disabled={page >= pages}>Next ›</Link>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -48,21 +121,37 @@ export type TxnRow = {
   reconciled?: boolean;
 };
 
+function SortLink({ s, k, children }: { s: { sp: Record<string, string>; base: string; by: string; dir: string }; k: string; children: React.ReactNode }) {
+  const on = s.by === k;
+  const u = new URLSearchParams(Object.entries(s.sp).filter(([key, v]) => v && !['ok', 'err', 'page', 'sort', 'dir'].includes(key)));
+  u.set('sort', k);
+  u.set('dir', on && s.dir === 'asc' ? 'desc' : 'asc');
+  return (
+    <Link prefetch={false} href={`${s.base}?${u}`} className={`sortlink${on ? ' on' : ''}`} aria-sort={on ? (s.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+      {children}<span aria-hidden>{on ? (s.dir === 'asc' ? ' ▲' : ' ▼') : ' ↕'}</span>
+    </Link>
+  );
+}
+
 /** Generic transaction table. `cols` picks the workbook-style columns for a tab. */
-export function TxnTable({ rows, cols, partners, showProject, empty = 'No entries.' }: {
+export function TxnTable({ rows, cols, partners, showProject, empty = 'No entries.', totals, sort }: {
   rows: TxnRow[]; cols: string[]; partners?: { id: number; short_name: string }[]; showProject?: boolean; empty?: string;
+  /** totals over all pages, from the database; without it the rows shown are summed */
+  totals?: { approved: number; shares: Record<number, number> };
+  /** sortable headers (server-side sort through the URL) */
+  sort?: { sp: Record<string, string>; base: string; by: string; dir: 'asc' | 'desc' };
 }) {
   if (!rows.length) return <div className="card muted">{empty}</div>;
-  const total = rows.filter((r) => r.status === 'approved').reduce((s, r) => s + r.amount, 0);
   const has = (c: string) => cols.includes(c);
-  const shareTotals = new Map<number, number>();
-  if (has('shares')) for (const r of rows) if (r.status === 'approved') for (const s of r.shares || []) shareTotals.set(s.partner_id, (shareTotals.get(s.partner_id) || 0) + s.amount);
+  const total = totals ? totals.approved : rows.filter((r) => r.status === 'approved').reduce((s, r) => s + r.amount, 0);
+  const shareTotals = new Map<number, number>(totals ? Object.entries(totals.shares).map(([k, v]) => [Number(k), v]) : []);
+  if (!totals && has('shares')) for (const r of rows) if (r.status === 'approved') for (const s of r.shares || []) shareTotals.set(s.partner_id, (shareTotals.get(s.partner_id) || 0) + s.amount);
   return (
-    <div className="tablewrap">
+    <div className="tablewrap sticky">
       <table>
         <thead>
           <tr>
-            <th>S.No</th><th>Date</th>
+            <th>{sort ? <SortLink s={sort} k="serial">S.No</SortLink> : 'S.No'}</th><th>{sort ? <SortLink s={sort} k="date">Date</SortLink> : 'Date'}</th>
             {has('type') && <th>Type</th>}
             {showProject && <th>Project</th>}
             <th className="wrap">Particular</th>
@@ -73,7 +162,7 @@ export function TxnTable({ rows, cols, partners, showProject, empty = 'No entrie
             {has('partner') && <th>Partner</th>}
             {has('account') && <th>Account</th>}
             {has('currency') && <th className="num">Currency paid</th>}
-            <th className="num">Amount (AED)</th>
+            <th className="num">{sort ? <SortLink s={sort} k="amount">Amount (AED)</SortLink> : 'Amount (AED)'}</th>
             {has('shares') && partners?.map((p) => <th key={p.id} className="num">{p.short_name}</th>)}
             {has('comments') && <th className="wrap">Comments</th>}
             <th>Status</th>
@@ -82,11 +171,11 @@ export function TxnTable({ rows, cols, partners, showProject, empty = 'No entrie
         <tbody>
           {rows.map((r) => (
             <tr key={r.id} className={r.status}>
-              <td><Link href={`/entries/${r.id}`}>{r.serial_no ?? r.id}</Link></td>
+              <td><Link prefetch={false} href={`/entries/${r.id}`}>{r.serial_no ?? r.id}</Link></td>
               <td>{fmtDate(r.txn_date)}</td>
               {has('type') && <td>{TYPE_LABELS[r.type]}</td>}
               {showProject && <td>{r.project ?? '—'}</td>}
-              <td className="wrap"><Link href={`/entries/${r.id}`}>{r.particular || '(no description)'}</Link>
+              <td className="wrap"><Link prefetch={false} href={`/entries/${r.id}`}>{r.particular || '(no description)'}</Link>
                 {r.imported && <span className="badge b-muted" style={{ marginLeft: 6 }} title={r.tag || ''}>Imported</span>}
                 {r.moved_to_txn_id && <span className="badge b-info" style={{ marginLeft: 6 }}>Moved</span>}
               </td>
@@ -109,7 +198,7 @@ export function TxnTable({ rows, cols, partners, showProject, empty = 'No entrie
         </tbody>
         <tfoot>
           <tr>
-            <td colSpan={2 + (has('type') ? 1 : 0) + (showProject ? 1 : 0) + 1 + ['client', 'head', 'paidby', 'method', 'partner', 'account', 'currency'].filter(has).length}>Total (approved)</td>
+            <td colSpan={2 + (has('type') ? 1 : 0) + (showProject ? 1 : 0) + 1 + ['client', 'head', 'paidby', 'method', 'partner', 'account', 'currency'].filter(has).length}>{totals ? 'Total (approved, all pages)' : 'Total (approved)'}</td>
             <td className="num"><Money v={total} /></td>
             {has('shares') && partners?.map((p) => <td key={p.id} className="num"><Money v={shareTotals.get(p.id) || 0} /></td>)}
             {has('comments') && <td />}

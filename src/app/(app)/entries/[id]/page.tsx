@@ -12,6 +12,7 @@ export default async function EntryPage({ params, searchParams }: { params: Prom
   const u = await requireUser();
   const { id } = await params;
   const sp = await searchParams;
+  if (!/^\d{1,9}$/.test(id)) notFound();
   const t = await q1<any>(`${TXN_SELECT} WHERE t.id=$1`, [Number(id)]);
   if (!t) notFound();
   if (!(t.project_id == null ? canSeeCompany(u) : canSeeProject(u, t.project_id))) notFound();

@@ -1,5 +1,6 @@
 import 'server-only';
 import { q, q1, Db, pool } from './db';
+import { cached, invalidate, TAG } from './cache';
 
 export const DEFAULT_SETTINGS = {
   company_name: 'IKR Software Services',
@@ -13,11 +14,18 @@ export const DEFAULT_SETTINGS = {
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 
-export async function getSettings(db: Db = pool): Promise<Settings> {
+async function readSettings(db: Db = pool): Promise<Settings> {
   const rows = await q<{ key: string; value: any }>('SELECT key, value FROM settings', [], db);
   const s: any = { ...DEFAULT_SETTINGS };
   for (const r of rows) s[r.key] = r.value;
   return s;
+}
+
+const cachedSettings = cached(() => readSettings(), 'settings', [TAG.settings]);
+
+/** Settings are read on every request (session timeouts), so they come from the cache unless a transaction client is given. */
+export async function getSettings(db?: Db): Promise<Settings> {
+  return db ? readSettings(db) : cachedSettings();
 }
 
 export async function setSetting(key: string, value: unknown, db: Db = pool) {
@@ -26,6 +34,7 @@ export async function setSetting(key: string, value: unknown, db: Db = pool) {
     [key, JSON.stringify(value)],
     db,
   );
+  invalidate(TAG.settings);
 }
 
 export async function getSetting<K extends keyof Settings>(key: K): Promise<Settings[K]> {

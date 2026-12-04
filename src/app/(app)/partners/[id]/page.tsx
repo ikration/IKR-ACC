@@ -1,3 +1,4 @@
+import { FilterForm } from '@/components/FilterForm';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireUser } from '@/lib/auth';
@@ -12,6 +13,7 @@ export default async function PartnerPage({ params, searchParams }: { params: Pr
   const u = await requireUser();
   if (!canSeeCompany(u)) notFound();
   const { id } = await params;
+  if (!/^\d{1,9}$/.test(id)) notFound();
   const sp = await searchParams;
   const partner = await q1<any>('SELECT * FROM partners WHERE id=$1', [Number(id)]);
   if (!partner) notFound();
@@ -26,11 +28,11 @@ export default async function PartnerPage({ params, searchParams }: { params: Pr
       <PageHead title={`${partner.name} — statement`} sub="Across all projects. Only approved entries count.">
         <Link className="btn secondary" href={`/reports/partner-settlement?partner=${partner.id}`}>Export…</Link>
       </PageHead>
-      <form className="filters" method="get">
+      <FilterForm>
         <div className="field"><label>From</label><input type="date" name="from" defaultValue={sp.from} /></div>
         <div className="field"><label>To</label><input type="date" name="to" defaultValue={sp.to} /></div>
         <button>Apply</button>
-      </form>
+      </FilterForm>
       <div className="grid g4">
         <Stat label="Total due" value={<Money v={me.total_due} />} />
         <Stat label="Withdrawn" value={<Money v={me.withdrawn} />} />

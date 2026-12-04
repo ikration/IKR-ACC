@@ -1,6 +1,7 @@
 import 'server-only';
 import pg from 'pg';
 import { attachDatabasePool } from '@vercel/functions';
+import { recordQuery } from './reqlog';
 
 // NUMERIC -> JS number (amounts are kept to 6 dp in the DB; JS doubles are fine for this scale)
 pg.types.setTypeParser(1700, (v) => (v === null ? null : parseFloat(v)));
@@ -24,9 +25,23 @@ g.__pool = pool;
 
 export type Db = pg.Pool | pg.PoolClient;
 
+/** Queries slower than this are logged (and kept in perf_log) so the slowest ones can be found and fixed. */
+export const SLOW_QUERY_MS = Number(process.env.SLOW_QUERY_MS || 1000);
+
 export async function q<T = any>(text: string, params: unknown[] = [], db: Db = pool): Promise<T[]> {
+  const t0 = performance.now();
   const r = await db.query(text, params as any[]);
+  const ms = performance.now() - t0;
+  recordQuery(ms);
+  if (ms > SLOW_QUERY_MS) logSlow('db', text.replace(/\s+/g, ' ').trim().slice(0, 200), ms);
   return r.rows as T[];
+}
+
+/** Logs a slow request or query and stores it in perf_log (best effort, never throws). */
+export function logSlow(kind: string, name: string, ms: number, detail?: string, quiet = false) {
+  if (!quiet) console.warn(`[slow] ${kind} ${Math.round(ms)}ms ${name}${detail ? ` (${detail})` : ''}`);
+  pool.query('INSERT INTO perf_log(kind, name, ms, detail) VALUES ($1,$2,$3,$4)', [kind, name.slice(0, 300), Math.round(ms), detail?.slice(0, 300) ?? null])
+    .catch(() => {});
 }
 
 export async function q1<T = any>(text: string, params: unknown[] = [], db: Db = pool): Promise<T | null> {

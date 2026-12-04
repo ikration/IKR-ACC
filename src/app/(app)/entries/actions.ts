@@ -1,37 +1,49 @@
 'use server';
-import { redirect } from 'next/navigation';
+import { redirect, unstable_rethrow } from 'next/navigation';
+import { refresh } from 'next/cache';
 import { requireUserApi } from '@/lib/auth';
 import { approveEntry, createEntry, deleteEntry, moveUndistributed, parseEntryForm, rejectEntry, updateEntry, voidEntry } from '@/lib/txn';
 import { PermissionError, ValidationError } from '@/lib/errors';
-import { act, n, s } from '@/lib/actionkit';
+import { act, errorMessage, n, s } from '@/lib/actionkit';
 import { withMsg } from '@/lib/flash';
 import { q, q1 } from '@/lib/db';
 import { audit } from '@/lib/audit';
+import { timed } from '@/lib/reqlog';
 import { canSeeCompany } from '@/lib/perms';
 
 export type EntryState = { error?: string } | undefined;
 
 const files = (fd: FormData) => fd.getAll('files').filter((f): f is File => typeof f !== 'string' && f.size > 0);
 
-export async function createEntryAction(_: EntryState, fd: FormData): Promise<EntryState> {
+export async function createEntryAction(prev: EntryState, fd: FormData): Promise<EntryState> {
+  return timed('POST', 'action create entry', () => createEntryImpl(prev, fd), (r) => (r?.error ? 422 : 303));
+}
+
+async function createEntryImpl(_: EntryState, fd: FormData): Promise<EntryState> {
   let id: number;
   try {
     const u = await requireUserApi();
-    id = await createEntry(u, parseEntryForm(fd), files(fd));
+    id = await createEntry(u, parseEntryForm(fd), files(fd), {}, s(fd, 'request_key') || null);
   } catch (e) {
-    if (e instanceof ValidationError || e instanceof PermissionError) return { error: e.message };
-    throw e;
+    unstable_rethrow(e);
+    if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[entry save failed]', e);
+    return { error: errorMessage(e) };
   }
   redirect(withMsg(`/entries/${id}`, 'ok', 'Entry saved as PENDING. A checker must approve it before it counts.'));
 }
 
-export async function updateEntryAction(id: number, _: EntryState, fd: FormData): Promise<EntryState> {
+export async function updateEntryAction(id: number, prev: EntryState, fd: FormData): Promise<EntryState> {
+  return timed('POST', 'action update entry', () => updateEntryImpl(id, prev, fd), (r) => (r?.error ? 422 : 303));
+}
+
+async function updateEntryImpl(id: number, _: EntryState, fd: FormData): Promise<EntryState> {
   try {
     const u = await requireUserApi();
     await updateEntry(u, id, parseEntryForm(fd), files(fd));
   } catch (e) {
-    if (e instanceof ValidationError || e instanceof PermissionError) return { error: e.message };
-    throw e;
+    unstable_rethrow(e);
+    if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[entry save failed]', e);
+    return { error: errorMessage(e) };
   }
   redirect(withMsg(`/entries/${id}`, 'ok', 'Changes saved. The entry is pending approval again.'));
 }
@@ -50,6 +62,30 @@ export async function approveAction(fd: FormData) {
   return act(back.startsWith('/') ? back : '/approvals', async () => {
     await approveEntry(await requireUserApi(), id);
   }, `Entry #${id} approved.`);
+}
+
+export type Decision = { ok?: string; error?: string };
+
+/**
+ * Approve or reject from the approval queue without leaving the page. The row is updated on screen at once
+ * (optimistic) and put back if this returns an error. On success the page data is refreshed in the same response.
+ */
+export async function decideAction(id: number, decision: 'approve' | 'reject', reason?: string): Promise<Decision> {
+  return timed('POST', `action ${decision} entry`, () => decide(id, decision, reason), (r) => (r.error ? 422 : 200));
+}
+
+async function decide(id: number, decision: 'approve' | 'reject', reason?: string): Promise<Decision> {
+  try {
+    const u = await requireUserApi();
+    if (decision === 'approve') await approveEntry(u, id);
+    else await rejectEntry(u, id, reason ?? '');
+  } catch (e) {
+    unstable_rethrow(e);
+    if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[decision failed]', id, e);
+    return { error: errorMessage(e) };
+  }
+  refresh();
+  return { ok: decision === 'approve' ? 'Approved' : 'Rejected' };
 }
 
 export async function rejectAction(fd: FormData) {

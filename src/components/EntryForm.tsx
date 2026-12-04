@@ -1,6 +1,7 @@
 'use client';
-import { useActionState, useMemo, useState } from 'react';
+import { useActionState, useEffect, useMemo, useState } from 'react';
 import type { EntryState } from '@/app/(app)/entries/actions';
+import { useStateToast } from './toast';
 
 type Opt = { id: number; name: string; [k: string]: any };
 export type EntryLookups = {
@@ -27,6 +28,10 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
   lk: EntryLookups; initial: EntryValues; action: (s: EntryState, fd: FormData) => Promise<EntryState>; submitLabel: string; today: string; maxMb?: number;
 }) {
   const [state, formAction, busy] = useActionState(action, undefined);
+  useStateToast(state);
+  const [requestKey, setRequestKey] = useState('');
+  // made in the browser after hydration (a server-made value would differ from the client's)
+  useEffect(() => { setRequestKey(crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`); }, []);
   const [type, setType] = useState(initial.type || 'purchase');
   const [projectId, setProjectId] = useState<string>(initial.project_id ? String(initial.project_id) : '');
   const [clientId, setClientId] = useState<string>(initial.client_id ? String(initial.client_id) : '');
@@ -79,6 +84,8 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
 
   return (
     <form action={formAction} className="card" encType="multipart/form-data">
+      {/* one key per form: the server creates at most one entry for it, however often it is submitted */}
+      <input type="hidden" name="request_key" value={requestKey} />
       {state?.error && <div className="alert err" role="alert">{state.error}</div>}
       <div className="row">
         <div className="field">
@@ -267,7 +274,7 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
         <input id="files" name="files" type="file" multiple accept="application/pdf,image/*" />
       </div>
       <div className="actions">
-        <button disabled={busy}>{busy ? 'Saving…' : submitLabel}</button>
+        <button disabled={busy} data-busy-text={type === 'transfer' ? 'Processing transfer…' : 'Saving…'}>{busy ? 'Saving…' : submitLabel}</button>
         <span className="muted small">Saved entries are PENDING until a checker approves them.</span>
       </div>
     </form>

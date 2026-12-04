@@ -1,12 +1,13 @@
+import { FilterForm } from '@/components/FilterForm';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireUser } from '@/lib/auth';
 import { q } from '@/lib/db';
-import { accountLedger } from '@/lib/ledger';
+import { accountLedgerPage } from '@/lib/ledger';
 import { canSeeCompany } from '@/lib/perms';
 import { fmtAmt, fmtDate, TYPE_LABELS } from '@/lib/format';
-import { Flash, Money, PageHead } from '@/components/ui';
-import { date } from '@/components/Filters';
+import { Flash, Money, PageHead, Pager } from '@/components/ui';
+import { date, int } from '@/components/Filters';
 import { reconcileAction } from '../../entries/actions';
 import { deleteBatchAction, manualMatchAction, uploadStatementAction } from '../actions';
 
@@ -14,13 +15,15 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const u = await requireUser();
   if (!canSeeCompany(u)) notFound();
   const { id } = await params;
+  if (!/^\d{1,9}$/.test(id)) notFound();
   const sp = await searchParams;
   const aid = Number(id);
-  const led = await accountLedger(aid, date(sp.from), date(sp.to));
+  const tabIsLedger = sp.tab !== 'statement';
+  const led = await accountLedgerPage(aid, { from: date(sp.from), to: date(sp.to), unreconciled: !!sp.unrec, page: tabIsLedger ? int(sp.page) ?? 1 : 1 });
   if (!led) notFound();
   const tab = sp.tab === 'statement' ? 'statement' : 'ledger';
   const canRec = u.roles.some((r) => r !== 'viewer');
-  const lines = sp.unrec ? led.lines.filter((l) => !l.reconciled) : led.lines;
+  const lines = led.lines;
   const here = `/accounts/${aid}?${new URLSearchParams(Object.entries(sp).filter(([k]) => !['ok', 'err'].includes(k))).toString()}`;
   return (
     <>
@@ -34,20 +37,20 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
       </nav>
       {tab === 'ledger' ? (
         <>
-          <form className="filters" method="get">
+          <FilterForm>
             <div className="field"><label>From</label><input type="date" name="from" defaultValue={sp.from} /></div>
             <div className="field"><label>To</label><input type="date" name="to" defaultValue={sp.to} /></div>
             <label className="check" style={{ alignSelf: 'center' }}><input type="checkbox" name="unrec" value="1" defaultChecked={!!sp.unrec} /> Unreconciled only</label>
             <button>Apply</button>
-          </form>
-          <div className="tablewrap"><table>
+          </FilterForm>
+          <div className="tablewrap sticky"><table>
             <thead><tr><th>Date</th><th>Type</th><th>Project</th><th className="wrap">Particular</th><th>Party</th><th className="num">In</th><th className="num">Out</th><th className="num">Balance</th><th>Reconciled</th></tr></thead>
             <tbody>
-              <tr><td colSpan={7}><strong>Opening balance</strong></td><td className="num"><Money v={led.opening} strong /></td><td /></tr>
+              {led.page === 1 && <tr><td colSpan={7}><strong>Opening balance</strong></td><td className="num"><Money v={led.opening} strong /></td><td /></tr>}
               {lines.map((l) => (
                 <tr key={`${l.id}-${l.amt_in}`}>
                   <td>{fmtDate(l.txn_date)}</td><td>{TYPE_LABELS[l.type]}</td><td>{l.project ?? '—'}</td>
-                  <td className="wrap"><Link href={`/entries/${l.id}`}>{l.particular || '(no description)'}</Link>{l.comments && <div className="muted small">{l.comments}</div>}</td>
+                  <td className="wrap"><Link prefetch={false} href={`/entries/${l.id}`}>{l.particular || '(no description)'}</Link>{l.comments && <div className="muted small">{l.comments}</div>}</td>
                   <td>{l.party}</td>
                   <td className="num">{l.amt_in ? fmtAmt(l.amt_in) : ''}</td><td className="num">{l.amt_out ? fmtAmt(l.amt_out) : ''}</td><td className="num"><Money v={l.balance} /></td>
                   <td>{canRec ? (
@@ -59,6 +62,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             </tbody>
             <tfoot><tr><td colSpan={7}>Closing balance</td><td className="num"><Money v={led.closing} /></td><td /></tr></tfoot>
           </table></div>
+          <Pager page={led.page} pages={led.pages} count={led.count} sp={sp} base={`/accounts/${aid}`} />
         </>
       ) : <Statement aid={aid} canRec={canRec} />}
     </>
@@ -83,7 +87,7 @@ async function Statement({ aid, canRec }: { aid: number; canRec: boolean }) {
         <tbody>{lines.map((l) => (
           <tr key={l.id} className={l.matched_txn_id ? '' : 'pending'}>
             <td>{fmtDate(l.line_date)}</td><td className="wrap">{l.description}</td><td className="num"><Money v={l.amount} /></td>
-            <td>{l.matched_txn_id ? <Link href={`/entries/${l.matched_txn_id}`}>#{l.matched_txn_id} {l.t_particular}</Link> : <span className="badge b-pending">Unmatched</span>}</td>
+            <td>{l.matched_txn_id ? <Link prefetch={false} href={`/entries/${l.matched_txn_id}`}>#{l.matched_txn_id} {l.t_particular}</Link> : <span className="badge b-pending">Unmatched</span>}</td>
             {canRec && <td><form action={manualMatchAction} className="inline-form"><input type="hidden" name="account_id" value={aid} /><input type="hidden" name="line_id" value={l.id} />
               <input name="txn_id" placeholder="Entry id" defaultValue={l.matched_txn_id ?? ''} style={{ minWidth: 80, width: 90 }} /><button className="small secondary">Save</button></form></td>}
           </tr>

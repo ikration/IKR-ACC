@@ -1,5 +1,6 @@
 'use server';
-import { redirect } from 'next/navigation';
+import { redirect, unstable_rethrow } from 'next/navigation';
+import { timed } from '@/lib/reqlog';
 import { q, q1 } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import {
@@ -13,7 +14,7 @@ import { createResetLink } from '@/lib/resets';
 let _dummy: string | null = null;
 async function dummyHash() { return (_dummy ??= await hashPassword('not-a-real-password-1')); }
 
-export type FormState = { error?: string; ok?: string } | undefined;
+export type FormState = { error?: string; ok?: string; email?: string } | undefined;
 
 async function registerFailure(user: any, what: string) {
   const s = await getSettings();
@@ -28,7 +29,21 @@ async function registerFailure(user: any, what: string) {
   return null;
 }
 
-export async function loginAction(_: FormState, fd: FormData): Promise<FormState> {
+export async function loginAction(prev: FormState, fd: FormData): Promise<FormState> {
+  const r = await timed('POST', 'action login', async () => {
+    try {
+      return await login(prev, fd);
+    } catch (e) {
+      unstable_rethrow(e); // the redirect after a successful sign-in
+      console.error('[login failed]', e);
+      return { error: 'Signing in failed because the server could not be reached. Please try again in a moment.' } as FormState;
+    }
+  }, (s) => (s?.error ? 401 : 303));
+  // keep the e-mail in the form after a failed attempt (the form is reset after each submit)
+  return r ? { ...r, email: String(fd.get('email') || '').slice(0, 200) } : r;
+}
+
+async function login(_: FormState, fd: FormData): Promise<FormState> {
   const email = String(fd.get('email') || '').trim().toLowerCase();
   const password = String(fd.get('password') || '');
   const user = await q1<any>('SELECT * FROM users WHERE email=$1', [email]);
@@ -44,11 +59,14 @@ export async function loginAction(_: FormState, fd: FormData): Promise<FormState
   if (!(await checkPassword(password, user.password_hash))) {
     return { error: (await registerFailure(user, 'login')) || generic };
   }
-  await q('UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=$1', [user.id]);
-  await createSession(user.id, user.totp_enabled);
+  // these writes do not depend on each other, so they go to the database side by side (one round trip of wait)
+  const ip = await clientIp();
+  await Promise.all([
+    q(`UPDATE users SET failed_attempts=0, locked_until=NULL${user.totp_enabled ? '' : ', last_login_at=now()'} WHERE id=$1`, [user.id]),
+    createSession(user.id, user.totp_enabled),
+    user.totp_enabled ? null : audit({ entity: 'user', entityId: user.id, action: 'login', userId: user.id, ip }),
+  ]);
   if (user.totp_enabled) redirect('/login/2fa');
-  await q('UPDATE users SET last_login_at=now() WHERE id=$1', [user.id]);
-  await audit({ entity: 'user', entityId: user.id, action: 'login', userId: user.id, ip: await clientIp() });
   redirect(user.must_change_password ? '/profile?first=1' : '/');
 }
 

@@ -8,6 +8,7 @@ import { isAdmin } from '@/lib/perms';
 import { getSettings, setSetting } from '@/lib/settings';
 import { createResetLink } from '@/lib/resets';
 import { withMsg } from '@/lib/flash';
+import { invalidate, TAG } from '@/lib/cache';
 
 async function admin() {
   const u = await requireUserApi();
@@ -49,6 +50,7 @@ export async function saveProjectAction(fd: FormData) {
       }
       await q('DELETE FROM project_partner_shares WHERE project_id=$1', [pid], c);
       for (const sp of splits) await q('INSERT INTO project_partner_shares(project_id, partner_id, sales_pct, cost_pct) VALUES ($1,$2,$3,$4)', [pid, sp.partner_id, sp.sales_pct, sp.cost_pct], c);
+      invalidate(TAG.master);
       return withMsg(`/projects/${pid}${id ? '?tab=settings' : ''}`, 'ok', id ? 'Project saved.' : 'Project created.');
     });
   });
@@ -69,6 +71,7 @@ export async function saveClientAction(fd: FormData) {
       const r = await q1<any>('INSERT INTO clients(name, contact, email, phone) VALUES ($1,$2,$3,$4) RETURNING id', [vals.name, vals.contact, vals.email, vals.phone]);
       await audit({ entity: 'client', entityId: r.id, action: 'create', userId: u.id, newValues: vals });
     }
+    invalidate(TAG.master);
   }, 'Client saved.');
 }
 
@@ -93,6 +96,7 @@ export async function saveAccountAction(fd: FormData) {
         [vals.name, vals.kind, vals.bank_name, vals.account_no, vals.opening_balance, vals.opening_date]);
       await audit({ entity: 'account', entityId: r.id, action: 'create', userId: u.id, newValues: vals });
     }
+    invalidate(TAG.master);
   }, 'Account saved.');
 }
 
@@ -108,9 +112,11 @@ export async function savePartnerAction(fd: FormData) {
       await q('UPDATE partners SET name=$2, short_name=$3, aliases=$4, active=$5 WHERE id=$1', [id, vals.name, vals.short_name, vals.aliases, vals.active]);
       const d = diff(old, vals);
       await audit({ entity: 'partner', entityId: id, action: 'update', userId: u.id, oldValues: d.old, newValues: d.new });
+      invalidate(TAG.master);
     } else {
       const r = await q1<any>('INSERT INTO partners(name, short_name, aliases, sort_order) VALUES ($1,$2,$3,(SELECT COALESCE(MAX(sort_order),0)+1 FROM partners)) RETURNING id', [vals.name, vals.short_name, vals.aliases]);
       await audit({ entity: 'partner', entityId: r.id, action: 'create', userId: u.id, newValues: vals });
+      invalidate(TAG.master);
       return 'Partner added. Set their share on each project (Projects → Settings) so the splits total 100%.';
     }
   }, 'Partner saved.');
@@ -131,6 +137,7 @@ export async function saveHeadAction(fd: FormData) {
       const r = await q1<any>('INSERT INTO heads(name, category) VALUES ($1,$2) RETURNING id', [vals.name, vals.category]);
       await audit({ entity: 'head', entityId: r.id, action: 'create', userId: u.id, newValues: vals });
     }
+    invalidate(TAG.master);
   }, 'Head saved.');
 }
 

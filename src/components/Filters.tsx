@@ -1,4 +1,5 @@
 import { TYPE_LABELS } from '@/lib/format';
+import { FilterForm } from './FilterForm';
 
 type Opt = { id: number; name: string };
 export function FilterBar({ sp, show, projects, clients, heads, partners, action, children }: {
@@ -6,7 +7,7 @@ export function FilterBar({ sp, show, projects, clients, heads, partners, action
 }) {
   const has = (k: string) => show.includes(k);
   return (
-    <form className="filters" method="get" action={action}>
+    <FilterForm action={action}>
       {has('from') && <div className="field"><label>From</label><input type="date" name="from" defaultValue={sp.from} /></div>}
       {has('to') && <div className="field"><label>To</label><input type="date" name="to" defaultValue={sp.to} /></div>}
       {has('type') && <div className="field"><label>Type</label><select name="type" defaultValue={sp.type || ''}><option value="">All</option>{Object.entries(TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>}
@@ -19,10 +20,10 @@ export function FilterBar({ sp, show, projects, clients, heads, partners, action
         {has('entrystatus') ? ['pending', 'approved', 'rejected', 'voided'].map((s) => <option key={s} value={s}>{s}</option>)
           : <><option value="open">Approved + pending</option><option value="pending">Pending only</option></>}
       </select></div>}
-      {has('text') && <div className="field"><label>Search</label><input name="text" defaultValue={sp.text} placeholder="Particular or comment" /></div>}
+      {has('text') && <div className="field"><label>Search</label><input name="text" defaultValue={sp.text} placeholder="Text, customer, project, partner, #no, date" type="search" autoComplete="off" /></div>}
       {children}
       <button>Apply</button>
-    </form>
+    </FilterForm>
   );
 }
 

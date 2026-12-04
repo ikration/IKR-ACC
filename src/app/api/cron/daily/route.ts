@@ -1,3 +1,4 @@
+import { timed } from '@/lib/reqlog';
 import { runRecurring } from '@/lib/recurring';
 import { audit } from '@/lib/audit';
 
@@ -6,6 +7,10 @@ import { audit } from '@/lib/audit';
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
+  return timed('GET', '/api/cron/daily', () => handle(req), (r) => r.status);
+}
+
+async function handle(req: Request): Promise<Response> {
   const secret = process.env.CRON_SECRET;
   if (!secret || req.headers.get('authorization') !== `Bearer ${secret}`) return new Response('Unauthorized', { status: 401 });
   const r = await runRecurring();

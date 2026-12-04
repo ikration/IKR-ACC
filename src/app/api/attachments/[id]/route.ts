@@ -1,8 +1,13 @@
+import { timed } from '@/lib/reqlog';
 import { getUser } from '@/lib/auth';
 import { q1 } from '@/lib/db';
 import { canSeeCompany, canSeeProject } from '@/lib/perms';
 
 export async function GET(_: Request, ctx: { params: Promise<{ id: string }> }) {
+  return timed('GET', '/api/attachments', () => handle(_, ctx), (r) => r.status);
+}
+
+async function handle(_: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   const u = await getUser();
   if (!u) return new Response('Sign in first', { status: 401 });
   const { id } = await ctx.params;
