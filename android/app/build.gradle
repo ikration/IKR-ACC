@@ -24,7 +24,10 @@ android {
             "[{\\\"relation\\\": [\\\"delegate_permission/common.handle_all_urls\\\"], \\\"target\\\": {\\\"namespace\\\": \\\"web\\\", \\\"site\\\": \\\"https://${host}\\\"}}]"
     }
 
-    // Release signing comes from environment variables (set by the GitHub workflow from secrets).
+    // Signing:
+    // - Google Play release: the upload keystore from environment variables (GitHub secrets).
+    // - Otherwise: the committed test key (test-signing.keystore), so sideloaded APKs keep the same
+    //   signature and each new build installs over the previous one. Never upload a test-signed build to Play.
     signingConfigs {
         release {
             def ks = System.getenv('ANDROID_KEYSTORE_PATH')
@@ -33,6 +36,11 @@ android {
                 storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
                 keyAlias System.getenv('ANDROID_KEY_ALIAS')
                 keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            } else {
+                storeFile file('test-signing.keystore')
+                storePassword 'ikrtest123'
+                keyAlias 'ikrtest'
+                keyPassword 'ikrtest123'
             }
         }
     }
@@ -41,7 +49,7 @@ android {
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
-            if (System.getenv('ANDROID_KEYSTORE_PATH')) signingConfig signingConfigs.release
+            signingConfig signingConfigs.release
         }
     }
 
