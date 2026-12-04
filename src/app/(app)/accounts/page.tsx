@@ -1,7 +1,9 @@
 import Link from 'next/link';
 import { requireUser } from '@/lib/auth';
 import { accountBalances } from '@/lib/ledger';
-import { canSeeCompany } from '@/lib/perms';
+import { canAddEntry, canSeeCompany, isAdmin } from '@/lib/perms';
+import { AddEntryMenu } from '@/components/AddEntryMenu';
+
 import { fmtDate } from '@/lib/format';
 import { Money, PageHead } from '@/components/ui';
 
@@ -12,7 +14,10 @@ export default async function Accounts() {
   const total = rows.filter((r) => r.active).reduce((s, r) => s + r.balance, 0);
   return (
     <>
-      <PageHead title="Bank & cash" sub="Money in: client receipts, capital invested, transfers in. Money out: withdrawals, costs paid by the company, transfers out. Costs a partner paid personally never reduce these balances." />
+      <PageHead title="Bank & cash" sub="Money in: client receipts, capital invested, transfers in. Money out: withdrawals, costs paid by the company, transfers out. Costs a partner paid personally never reduce these balances.">
+        {isAdmin(u) && <Link className="btn secondary" href="/settings?tab=accounts">+ New account</Link>}
+        {canAddEntry(u) && <AddEntryMenu types={['receipt', 'expense', 'withdrawal', 'capital', 'transfer']} />}
+      </PageHead>
       <div className="tablewrap"><table>
         <thead><tr><th>Account</th><th>Type</th><th>Opening (date)</th><th className="num">Money in</th><th className="num">Money out</th><th className="num">Balance</th><th>Unreconciled</th></tr></thead>
         <tbody>{rows.map((a) => (
@@ -25,7 +30,7 @@ export default async function Accounts() {
         ))}</tbody>
         <tfoot><tr><td colSpan={5}>Total bank + cash</td><td className="num"><Money v={total} /></td><td /></tr></tfoot>
       </table></div>
-      <p className="muted small">Opening balances and new accounts are managed by an admin under Master data → Accounts.</p>
+      <p className="muted small">Opening balances and new accounts are managed by an admin under Settings → Bank &amp; cash accounts.</p>
     </>
   );
 }

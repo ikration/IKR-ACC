@@ -49,12 +49,20 @@ Re-importing with “Replace” swaps only previously imported entries; entries 
 
 Verified on the four supplied workbooks: 37/37 Overview figures match, and the Xoom test case passes.
 
+## Recording entries
+
+The orange **+ Add Entry** button is in the top bar of every page, and on the project, bank and partner pages with the
+project, account or partner already filled in. It lists the 8 entry types; each opens the form with the fields for
+that type. Entries are saved as pending and count once a different user with the Checker role approves them. An admin
+without the Maker role is offered a one-click button to add it to their own account (recorded in the audit log).
+
 ## Speed and feedback
 
 Lists are paginated on the server (50 rows), totals are computed in the database, master data is cached until an
 admin changes it, and every click shows a busy button, a top progress bar, skeletons and a toast. Entry forms carry a
 one-time key, so a double click or retry never creates two entries. Requests or queries slower than 1 second are
-listed under **Admin → Performance**. Details, measurements and rollback steps: [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md).
+listed under **Settings → Performance**, which also measures, live, the region of the app and of the database and the
+cost of one database round trip: if they are in different regions it says so and names the Vercel region to choose. Details, measurements and rollback steps: [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md).
 
 ## Deploy on Vercel (with Neon Postgres)
 
@@ -101,6 +109,7 @@ Notes for Vercel:
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | Optional AI assistant (Claude, default `claude-opus-5-5`, with automatic fallback if a request is declined). Without a key a simple offline assistant answers common questions. |
 | `BACKUP_DIR`, `BACKUP_KEEP_DAYS` | Daily `pg_dump` backups written by the server (`off` to disable). |
 | `DISABLE_SCHEDULER=1` | Turn off the built-in hourly job (recurring drafts + backups) if you use cron instead. |
+| `SLOW_QUERY_MS`, `PG_IDLE_MS`, `PG_POOL_MAX` | Optional: slow-query threshold (1000 ms), how long idle database connections are kept (30000 ms) and the pool size per instance (3 on Vercel). |
 | `ALLOW_HTTP_COOKIES=1` | Only for testing production builds over plain http. In production run behind HTTPS. |
 
 ## Production notes

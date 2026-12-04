@@ -56,6 +56,19 @@ function report(r: Req, ms: number) {
   } catch { /* reporting must never break the page */ }
 }
 
+/** Messages already shown from an action's redirect header, so the ?ok/?err on the next page is not shown twice. */
+const announced = new Map<string, number>();
+const seen = (kind: string, msg: string) => { const t = announced.get(kind + msg); return t != null && Date.now() - t < 10_000; };
+function announceRedirect(h: string | null) {
+  if (!h) return;
+  try {
+    const u = new URL(h.split(';')[0], location.origin);
+    const ok = u.searchParams.get('ok'), err = u.searchParams.get('err');
+    if (ok && !seen('ok', ok)) { announced.set('ok' + ok, Date.now()); toast.ok(ok); }
+    if (err && !seen('err', err)) { announced.set('err' + err, Date.now()); toast.err(err); }
+  } catch { /* not a URL: the page will show the message */ }
+}
+
 function install() {
   const w = window as any;
   if (w.__ikrFetchPatched) return;
@@ -79,6 +92,9 @@ function install() {
     try {
       const res = await orig(input, init);
       if (!res.ok && r.kind === 'action') toast.err(`The server could not finish this (error ${res.status}). Please try again.`);
+      // a finished server action that redirects says where to in a header: show its ?ok / ?err message now,
+      // instead of after the next page has rendered (the server has already confirmed by this point)
+      if (res.ok && r.kind === 'action') announceRedirect(res.headers.get('x-action-redirect'));
       // pages and actions stream: the request is only finished when the whole answer has arrived
       if (res.body && r.kind !== 'api') {
         const reader = res.clone().body!.getReader();
@@ -243,8 +259,9 @@ function UrlMessages() {
   useEffect(() => {
     clearBusy();
     if (!ok && !err) return;
-    if (ok) toast.ok(ok);
-    if (err) toast.err(err);
+    if (ok && !seen('ok', ok)) toast.ok(ok);
+    if (err && !seen('err', err)) toast.err(err);
+    announced.clear();
     const u = new URL(location.href);
     u.searchParams.delete('ok');
     u.searchParams.delete('err');

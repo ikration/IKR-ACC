@@ -5,6 +5,7 @@ import { accountLedger, partnerSettlement, projectTotals, receivables, txnWhere,
 import { canSeeCompany } from './perms';
 import { fmtDate, TYPE_LABELS } from './format';
 import { PermissionError } from './errors';
+import { listTxns } from './queries';
 
 export type Col = { key: string; label: string; kind?: 'num' | 'date' | 'text' | 'pct' };
 export type Table = { title?: string; columns: Col[]; rows: Record<string, any>[]; totals?: Record<string, any> };
@@ -18,6 +19,7 @@ export const REPORTS: Record<string, { title: string; filters: string[]; company
   'partner-settlement': { title: 'Partner settlement', filters: ['from', 'to', 'project', 'client', 'partner', 'status'], desc: 'Earnings, cost share, personal invested, total due, withdrawn and balance to pay.' },
   'bank-book': { title: 'Bank book', filters: ['account', 'from', 'to'], company: true, desc: 'Ledger of a bank account with running balance.' },
   'cash-book': { title: 'Cash book', filters: ['account', 'from', 'to'], company: true, desc: 'Ledger of a cash account with running balance.' },
+  transactions: { title: 'Transactions (all entries)', filters: ['from', 'to', 'project', 'client', 'head', 'partner', 'status'], desc: 'Every entry with its project, client, partner, account, currency and status: the full journal for Excel.' },
   'monthly-summary': { title: 'Monthly summary', filters: ['from', 'to', 'project', 'client', 'status'], desc: 'Sales, receipts, costs, withdrawals and capital per month.' },
 };
 
@@ -41,6 +43,24 @@ export async function buildReport(name: string, u: User, p: ReportParams): Promi
   if (def.company && !canSeeCompany(u)) throw new PermissionError('This report needs access to all projects.');
   const subtitle = await describe(p);
   const notes = p.status && p.status !== 'approved' ? ['Includes entries that are not yet approved.'] : [];
+
+  if (name === 'transactions') {
+    // approved by default; "open" adds pending entries; rejected and voided entries are never exported here
+    const rows = (await listTxns(u, { from: p.from, to: p.to, projectId: p.projectId, clientId: p.clientId, headId: p.headId, partnerId: p.partnerId,
+      status: p.status === 'pending' ? 'pending' : p.status === 'open' ? undefined : 'approved', limit: 100_000 }))
+      .filter((t) => t.status === 'approved' || t.status === 'pending')
+      .map((t) => ({ ...t, type: TYPE_LABELS[t.type], paid_by: t.paid_by ?? '', account: t.to_account ? `${t.account} → ${t.to_account}` : t.account }));
+    return {
+      title: def.title, subtitle, notes,
+      tables: [{
+        columns: [{ key: 'serial_no', label: 'S.No' }, { key: 'txn_date', label: 'Date', kind: 'date' }, { key: 'type', label: 'Type' }, { key: 'project', label: 'Project' },
+          { key: 'particular', label: 'Particular' }, { key: 'client', label: 'Client' }, { key: 'head', label: 'Head' }, { key: 'paid_by', label: 'Paid by' },
+          { key: 'partner', label: 'Partner' }, { key: 'account', label: 'Account' }, { key: 'currency', label: 'Currency' }, num('foreign_amount', 'Foreign amount'),
+          { key: 'exchange_rate', label: 'Rate' }, num('amount', 'Amount (AED)'), { key: 'status', label: 'Status' }, { key: 'comments', label: 'Comments' }],
+        rows, totals: { serial_no: 'Total', amount: rows.filter((r) => r.status === 'approved').reduce((x, r) => x + r.amount, 0) },
+      }],
+    };
+  }
 
   if (name === 'project-pl') {
     const rows = (await projectTotals(u, p)).map((r) => ({ ...r, margin: r.sales ? (r.net_profit / r.sales) * 100 : null }));

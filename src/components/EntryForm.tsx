@@ -34,7 +34,12 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
   useEffect(() => { setRequestKey(crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`); }, []);
   const [type, setType] = useState(initial.type || 'purchase');
   const [projectId, setProjectId] = useState<string>(initial.project_id ? String(initial.project_id) : '');
-  const [clientId, setClientId] = useState<string>(initial.client_id ? String(initial.client_id) : '');
+  // a form opened from a project page starts with that project's client
+  const [clientId, setClientId] = useState<string>(() => {
+    if (initial.client_id) return String(initial.client_id);
+    const p = initial.project_id ? lk.projects.find((x) => x.id === initial.project_id) : null;
+    return p?.client_id ? String(p.client_id) : '';
+  });
   const [currency, setCurrency] = useState(initial.currency || 'AED');
   const [foreign, setForeign] = useState(initial.foreign_amount != null ? String(initial.foreign_amount) : '');
   const [rate, setRate] = useState(initial.exchange_rate != null ? String(initial.exchange_rate) : '');
@@ -140,8 +145,8 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
           <legend><strong>Paid by</strong></legend>
           {type !== 'undistributed' ? (
             <div className="inline-form" style={{ marginBottom: '.7rem' }}>
-              <label className="check"><input type="radio" name="paid_by" value="partner" checked={paidBy === 'partner'} onChange={() => setPaidBy('partner')} /> A partner (personal card / cash)</label>
-              <label className="check"><input type="radio" name="paid_by" value="company" checked={paidBy === 'company'} onChange={() => setPaidBy('company')} /> The company (bank / cash account)</label>
+              <label className="check choice"><input type="radio" name="paid_by" value="partner" checked={paidBy === 'partner'} onChange={() => setPaidBy('partner')} /> A partner (personal card / cash)</label>
+              <label className="check choice"><input type="radio" name="paid_by" value="company" checked={paidBy === 'company'} onChange={() => setPaidBy('company')} /> The company (bank / cash account)</label>
             </div>
           ) : <input type="hidden" name="paid_by" value="partner" />}
           <div className="row">

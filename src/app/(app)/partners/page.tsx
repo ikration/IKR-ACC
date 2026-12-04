@@ -3,6 +3,9 @@ import { requireUser } from '@/lib/auth';
 import { canSeeCompany } from '@/lib/perms';
 import { settlementByProject } from '@/lib/partners';
 import { Money, PageHead } from '@/components/ui';
+import { canAddEntry } from '@/lib/perms';
+import { AddEntryMenu } from '@/components/AddEntryMenu';
+
 import { SettlementTable } from '@/components/Settlement';
 
 export default async function Partners() {
@@ -11,7 +14,9 @@ export default async function Partners() {
   const { all, byProject } = await settlementByProject(u);
   return (
     <>
-      <PageHead title="Partner accounts" sub="Settlement across all projects. Click a partner for their full statement." />
+      <PageHead title="Partner accounts" sub="Settlement across all projects. Click a partner for their full statement.">
+        {canAddEntry(u) && <AddEntryMenu types={['withdrawal', 'capital', 'expense', 'undistributed']} />}
+      </PageHead>
       <div className="actions" style={{ marginBottom: '1rem' }}>{all.rows.map((p) => <Link key={p.partner_id} className="btn secondary" href={`/partners/${p.partner_id}`}>{p.partner} statement →</Link>)}</div>
       <SettlementTable rows={all.rows} total={all.total} />
       <h2>Balance to pay by project</h2>

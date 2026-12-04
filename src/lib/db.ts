@@ -18,7 +18,10 @@ export const pool: pg.Pool =
     connectionString: process.env.DATABASE_URL,
     // serverless: keep few connections per instance and release idle ones quickly (use the pooled Neon URL)
     max: Number(process.env.PG_POOL_MAX || (onVercel ? 3 : 10)),
-    idleTimeoutMillis: onVercel ? 5_000 : 30_000,
+    // keep idle connections for 30 s: a new TLS connection to the database costs several round trips (hundreds of ms
+    // when the function and the database are in different regions); attachDatabasePool closes them before the
+    // instance is suspended, so they are not leaked
+    idleTimeoutMillis: Number(process.env.PG_IDLE_MS || 30_000),
   });
 if (!g.__pool && onVercel) attachDatabasePool(pool);
 g.__pool = pool;

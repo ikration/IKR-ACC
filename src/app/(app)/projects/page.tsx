@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { requireUser } from '@/lib/auth';
 import { projectTotals } from '@/lib/ledger';
-import { isAdmin } from '@/lib/perms';
+import { canAddEntry, isAdmin } from '@/lib/perms';
+import { AddEntryMenu } from '@/components/AddEntryMenu';
 import { q } from '@/lib/db';
 import { Flash, Money, PageHead } from '@/components/ui';
 import { saveProjectAction } from '../admin/actions';
@@ -14,7 +15,10 @@ export default async function Projects({ searchParams }: { searchParams: Promise
   const [clients, partners] = admin ? await Promise.all([q<any>('SELECT id, name FROM clients WHERE active ORDER BY name'), q<any>('SELECT id, name FROM partners WHERE active ORDER BY sort_order')]) : [[], []];
   return (
     <>
-      <PageHead title="Clients & projects" sub="Each project keeps its own Sales, Receipts, Purchase Cost, Expenses, Undistributed, Withdrawals and Capital, like the old workbooks." />
+      <PageHead title="Projects" sub="Each project keeps its own Sales, Receipts, Purchase Cost, Expenses, Undistributed, Withdrawals and Capital, like the old workbooks.">
+        {admin && <Link className="btn secondary" href="/projects?new=1#new">+ New project</Link>}
+        {canAddEntry(u) && <AddEntryMenu />}
+      </PageHead>
       <Flash sp={sp} />
       <div className="tablewrap"><table>
         <thead><tr><th>Project</th><th>Code</th><th>Client</th><th>Status</th><th className="num">Sales</th><th className="num">Received</th><th className="num">Outstanding</th><th className="num">Costs</th><th className="num">Net profit</th><th className="num">Undistributed</th></tr></thead>
@@ -28,8 +32,8 @@ export default async function Projects({ searchParams }: { searchParams: Promise
         ))}</tbody>
       </table></div>
       {admin && (
-        <details className="card">
-          <summary><strong>+ New project</strong></summary>
+        <details className="card" id="new" open={!!sp.new}>
+          <summary><strong>+ New project</strong> <span className="muted small">name, client and the default sales/cost split between partners</span></summary>
           <form action={saveProjectAction} style={{ marginTop: '1rem' }}>
             <div className="row">
               <div className="field"><label>Project name</label><input name="name" required /></div>

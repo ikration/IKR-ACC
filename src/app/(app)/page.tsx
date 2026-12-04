@@ -3,6 +3,7 @@ import { cache, Suspense } from 'react';
 import { requireUser } from '@/lib/auth';
 import { accountBalances, partnerSettlement, pendingByType, pendingCount, projectTotals, receivableTotals } from '@/lib/ledger';
 import { canSeeCompany } from '@/lib/perms';
+
 import { fmtAmt } from '@/lib/format';
 import type { User } from '@/lib/types';
 import { Money, PageHead, SkeletonCards, SkeletonTable, Stat } from '@/components/ui';

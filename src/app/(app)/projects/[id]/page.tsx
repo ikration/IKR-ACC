@@ -5,7 +5,9 @@ import { Suspense } from 'react';
 import { q1 } from '@/lib/db';
 import { partnerSettlement, projectTotals } from '@/lib/ledger';
 import { masterData, pageTxns } from '@/lib/queries';
-import { canMake, canSeeProject, isAdmin } from '@/lib/perms';
+import { canAddEntry, canSeeProject, isAdmin } from '@/lib/perms';
+import { AddEntryMenu } from '@/components/AddEntryMenu';
+import { ENTRY_TYPES } from '@/lib/entrytypes';
 import type { User } from '@/lib/types';
 import { int } from '@/components/Filters';
 import { Flash, Money, PageHead, Pager, SkeletonCards, SkeletonTable, Stat, TxnTable } from '@/components/ui';
@@ -13,8 +15,9 @@ import { CashFlow, SettlementTable } from '@/components/Settlement';
 import { saveProjectAction } from '../../admin/actions';
 
 const TABS: [string, string, string | null][] = [
-  ['overview', 'Overview & settlement', null], ['sales', 'Sales', 'sale'], ['receipts', 'Receipts', 'receipt'], ['purchase', 'Purchase Cost', 'purchase'],
+  ['overview', 'Overview', null], ['sales', 'Sales', 'sale'], ['receipts', 'Receipts', 'receipt'], ['purchase', 'Purchase Cost', 'purchase'],
   ['expenses', 'Expenses', 'expense'], ['undistributed', 'Undistributed Exp', 'undistributed'], ['withdrawals', 'Withdrawals', 'withdrawal'], ['capital', 'Capital Invested', 'capital'],
+  ['settlement', 'Partner Settlement', null],
 ];
 const COLS: Record<string, string[]> = {
   sale: ['client', 'head', 'shares'], receipt: ['client', 'account', 'comments'], purchase: ['paidby', 'method', 'head', 'currency', 'shares'],
@@ -44,7 +47,9 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   return (
     <>
       <PageHead title={project.name} sub={<>{project.client ?? 'No client'} · {project.code} · <span className={`badge ${project.status === 'active' ? 'b-approved' : 'b-muted'}`}>{project.status}</span> · default split {partners.map((p) => `${p.short_name} ${Number(p.sales_pct ?? 0)}%/${Number(p.cost_pct ?? 0)}%`).join(', ')} (sales/cost)</>}>
-        {canMake(u) && <Link className="btn" href={`/entries/new?project=${pid}${typ ? `&type=${typ}` : ''}`}>+ New entry</Link>}
+        {canAddEntry(u) && project.status === 'active' && (typ
+          ? <Link className="btn addbtn" href={`/entries/new?project=${pid}&type=${typ}`}>+ Add {ENTRY_TYPES.find((t) => t[0] === typ)?.[1]}</Link>
+          : <AddEntryMenu query={`project=${pid}`} types={['sale', 'receipt', 'purchase', 'expense', 'undistributed', 'withdrawal', 'capital']} />)}
         <Link className="btn secondary" href={`/reports/project-pl?project=${pid}`}>P&amp;L report</Link>
       </PageHead>
       <Flash sp={sp} />
@@ -56,6 +61,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       {/* each tab loads its own data only when it is opened, with skeletons meanwhile */}
       <Suspense key={`${tab}:${sp.page ?? ''}`} fallback={tab === 'overview' ? <><SkeletonCards n={4} /><SkeletonTable rows={3} cols={8} /></> : <SkeletonTable rows={10} cols={8} />}>
         {tab === 'overview' && <Overview u={u} pid={pid} />}
+        {tab === 'settlement' && <Settlement u={u} pid={pid} />}
         {typ && <TabTable u={u} pid={pid} typ={typ} partners={partners} sp={sp} />}
         {tab === 'settings' && isAdmin(u) && <Settings project={project} partners={partners} clients={md.clients} />}
       </Suspense>
@@ -70,6 +76,18 @@ async function TabTable({ u, pid, typ, partners, sp }: { u: User; pid: number; t
     <>
       <TxnTable rows={pg.rows} cols={COLS[typ]} partners={partners} empty="No entries on this tab yet." totals={{ approved: pg.approvedTotal, shares: pg.shareTotals }} />
       <Pager page={pg.page} pages={pg.pages} count={pg.count} sp={sp} base={`/projects/${pid}`} />
+    </>
+  );
+}
+
+async function Settlement({ u, pid }: { u: User; pid: number }) {
+  const [[tot], { rows }] = await Promise.all([projectTotals(u, { projectId: pid }), partnerSettlement(u, { projectId: pid })]);
+  return (
+    <>
+      <p className="muted small">Sales are split by each sale&apos;s own percentages; Purchase Cost and Expenses by the project cost split. Costs a partner paid personally are credited to that partner. Undistributed expenses stay out until they are moved.</p>
+      <SettlementTable rows={rows} />
+      <h2>Cash flow</h2>
+      <div style={{ maxWidth: 640 }}><CashFlow t={tot} rows={rows} /></div>
     </>
   );
 }

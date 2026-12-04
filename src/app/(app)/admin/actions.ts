@@ -10,6 +10,12 @@ import { createResetLink } from '@/lib/resets';
 import { withMsg } from '@/lib/flash';
 import { invalidate, TAG } from '@/lib/cache';
 
+/** Where a master-data form returns to: the page it was sent from (Clients or Settings), else the default. */
+function backTo(fd: FormData, def: string) {
+  const v = String(fd.get('back') ?? '');
+  return /^\/(clients|settings)(\?[\w=&-]*)?$/.test(v) ? v : def;
+}
+
 async function admin() {
   const u = await requireUserApi();
   if (!isAdmin(u)) throw new PermissionError('Only an admin can do that.');
@@ -57,7 +63,7 @@ export async function saveProjectAction(fd: FormData) {
 }
 
 export async function saveClientAction(fd: FormData) {
-  return act('/admin/setup?tab=clients', async () => {
+  return act(backTo(fd, '/settings?tab=clients'), async () => {
     const u = await admin();
     const id = n(fd, 'id');
     const vals = { name: s(fd, 'name'), contact: s(fd, 'contact') || null, email: s(fd, 'email') || null, phone: s(fd, 'phone') || null, active: id ? b(fd, 'active') : true };
@@ -77,7 +83,7 @@ export async function saveClientAction(fd: FormData) {
 
 /* ---------- accounts, partners, heads ---------- */
 export async function saveAccountAction(fd: FormData) {
-  return act('/admin/setup?tab=accounts', async () => {
+  return act(backTo(fd, '/settings?tab=accounts'), async () => {
     const u = await admin();
     const id = n(fd, 'id');
     const vals = {
@@ -101,7 +107,7 @@ export async function saveAccountAction(fd: FormData) {
 }
 
 export async function savePartnerAction(fd: FormData) {
-  return act('/admin/setup?tab=partners', async () => {
+  return act(backTo(fd, '/settings?tab=partners'), async () => {
     const u = await admin();
     const id = n(fd, 'id');
     const aliases = s(fd, 'aliases').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -123,7 +129,7 @@ export async function savePartnerAction(fd: FormData) {
 }
 
 export async function saveHeadAction(fd: FormData) {
-  return act('/admin/setup?tab=heads', async () => {
+  return act(backTo(fd, '/settings?tab=heads'), async () => {
     const u = await admin();
     const id = n(fd, 'id');
     const vals = { name: s(fd, 'name'), category: s(fd, 'category') === 'sale' ? 'sale' : 'cost', active: id ? b(fd, 'active') : true };
@@ -142,7 +148,7 @@ export async function saveHeadAction(fd: FormData) {
 }
 
 export async function saveSettingsAction(fd: FormData) {
-  return act('/admin/setup?tab=settings', async () => {
+  return act(backTo(fd, '/settings?tab=settings'), async () => {
     const u = await admin();
     const old = await getSettings();
     const rates: Record<string, number> = { AED: 1 };
@@ -234,5 +240,20 @@ export async function userSecurityAction(fd: FormData) {
       return 'All sessions for this user were signed out.';
     }
     throw new ValidationError('Unknown action.');
+  });
+}
+
+/** An admin without the Maker role adds it to their own account (audited). Approval rules are unchanged:
+ *  nobody can approve an entry they created, so another checker still has to approve it. */
+export async function grantSelfMakerAction(fd: FormData) {
+  const back = s(fd, 'back') || '/entries/new';
+  const to = back.startsWith('/entries/new') ? back : '/entries/new';
+  return act(to, async () => {
+    const u = await admin();
+    await tx(async (c) => {
+      await q(`INSERT INTO user_roles(user_id, role_id) SELECT $1, id FROM roles WHERE code='maker' ON CONFLICT DO NOTHING`, [u.id], c);
+      await audit({ entity: 'user', entityId: u.id, action: 'update', userId: u.id, oldValues: { roles: u.roles }, newValues: { roles: [...new Set([...u.roles, 'maker'])].sort(), reason: 'Admin added the Maker role to own account' } }, c);
+    });
+    return withMsg(to, 'ok', 'Maker role added. You can now record entries; another checker approves them.');
   });
 }

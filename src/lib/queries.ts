@@ -32,7 +32,7 @@ export const TXN_SELECT = txnSelect('transactions');
 
 export type ListFilters = {
   type?: string; status?: string; projectId?: number; from?: string; to?: string; partnerId?: number; headId?: number;
-  clientId?: number; createdBy?: number; text?: string; limit?: number;
+  clientId?: number; accountId?: number; createdBy?: number; text?: string; limit?: number;
   /** server-side sort: date (default), amount or serial number, ascending or descending */
   sort?: 'date' | 'amount' | 'serial'; dir?: 'asc' | 'desc';
 };
@@ -65,6 +65,7 @@ function listWhere(u: User, f: ListFilters, params: unknown[]): string {
   if (f.partnerId) add('t.partner_id = ?', f.partnerId);
   if (f.headId) add('t.head_id = ?', f.headId);
   if (f.clientId) add('(t.client_id = ? OR (t.client_id IS NULL AND t.project_id IN (SELECT id FROM projects WHERE client_id = ?)))', f.clientId);
+  if (f.accountId) add('(t.account_id = ? OR t.to_account_id = ?)', f.accountId);
   if (f.createdBy) add('t.created_by = ?', f.createdBy);
   if (f.text) {
     // one box searches the particular, comments, method, customer, project, partner, account, head, type,

@@ -30,7 +30,7 @@ export default async function EntryPage({ params, searchParams }: { params: Prom
     <>
       <PageHead title={`${TYPE_LABELS[t.type]} #${t.serial_no ?? t.id}`} sub={<>{t.project ?? 'Company level'} · <Status s={t.status} /> {t.imported && <span className="badge b-muted">{t.tag}</span>}</>}>
         {canEditTxn(u, t) && <Link className="btn secondary" href={`/entries/${t.id}/edit`}>Edit</Link>}
-        {canEditTxn(u, t) && <form action={deleteEntryAction}><input type="hidden" name="id" value={t.id} /><button className="danger">Delete</button></form>}
+        {canEditTxn(u, t) && <form action={deleteEntryAction} id="delete"><input type="hidden" name="id" value={t.id} /><button className="danger">Delete</button></form>}
         {t.project_id && <Link className="btn secondary" href={`/projects/${t.project_id}`}>Open project</Link>}
       </PageHead>
       <Flash sp={sp} />
@@ -73,7 +73,7 @@ export default async function EntryPage({ params, searchParams }: { params: Prom
             </div>
           )}
           {canVoidTxn(u, t) && (
-            <div className="card">
+            <div className="card" id="void">
               <h3 style={{ marginTop: 0 }}>Void this approved entry</h3>
               <p className="small muted">Voiding keeps the entry for the record but removes it from all balances and reports. Approved entries can never be edited or deleted.</p>
               <form action={voidAction}>

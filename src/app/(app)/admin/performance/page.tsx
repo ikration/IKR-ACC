@@ -1,7 +1,9 @@
 import { requireAdminPage } from '@/lib/adminguard';
 import { q } from '@/lib/db';
 import { fmtDateTime } from '@/lib/format';
-import { PageHead } from '@/components/ui';
+import { Suspense } from 'react';
+import { diagnose } from '@/lib/diag';
+import { PageHead, SkeletonCards } from '@/components/ui';
 
 const KIND: Record<string, string> = {
   'browser:page': 'Page load (measured in the browser)', 'browser:action': 'Button action (browser)', 'browser:api': 'Download / API (browser)',
@@ -27,6 +29,8 @@ export default async function Performance({ searchParams }: { searchParams: Prom
   return (
     <>
       <PageHead title="Performance" sub="Requests and database queries that took more than 1 second. Slowest first." />
+      <h2>Connection to the database (measured now)</h2>
+      <Suspense fallback={<SkeletonCards n={4} />}><Diagnosis /></Suspense>
       <nav className="tabs">
         {[1, 7, 30].map((d) => <a key={d} href={`/admin/performance?days=${d}`} className={d === days ? 'on' : ''}>Last {d === 1 ? '24 hours' : `${d} days`}</a>)}
       </nav>
@@ -48,6 +52,23 @@ export default async function Performance({ searchParams }: { searchParams: Prom
           {!recent.length && <tr><td colSpan={5} className="muted">None yet.</td></tr>}
         </tbody>
       </table></div>
+    </>
+  );
+}
+
+async function Diagnosis() {
+  const d = await diagnose();
+  const typical = [...d.pingMs].sort((a, b) => a - b)[2];
+  return (
+    <>
+      <div className="grid g4">
+        <div className="card stat"><div className="label">App region</div><div className="value">{d.functionRegion}</div><div className="muted small">server instance up {d.instanceAgeSec} s</div></div>
+        <div className="card stat"><div className="label">Database region</div><div className="value">{d.dbRegion ?? 'not Neon'}</div><div className="muted small">{d.recommended ? `nearest app region: ${d.recommended}` : ''}{d.dbRegion ? ` · ${d.pooled ? 'pooled URL' : 'direct URL'}` : ''}</div></div>
+        <div className="card stat"><div className="label">One query round trip</div><div className="value">{typical} ms</div><div className="muted small">5 tries: {d.pingMs.join(', ')} ms</div></div>
+        <div className="card stat"><div className="label">New connection</div><div className="value">{d.newConnectionMs ?? '—'} ms</div><div className="muted small">paid after the app was idle</div></div>
+      </div>
+      {d.problems.length ? <div className="alert warn"><strong>What slows the live site down:</strong><ul>{d.problems.map((x) => <li key={x}>{x}</li>)}</ul></div>
+        : <div className="alert ok">The app and the database are close together; database round trips are fast.</div>}
     </>
   );
 }
