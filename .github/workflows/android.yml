@@ -1,0 +1,127 @@
+name: Android app
+
+# Builds the IKR Accounts Android app (Trusted Web Activity around the portal).
+# - On pull requests that touch android/: an unsigned debug build, as a check.
+# - Run manually (Actions > Android app > Run workflow): a signed release .aab for Google Play
+#   and a signed .apk for direct install, uploaded as the "ikr-accounts-android" artifact.
+#
+# Secrets used for a signed release (Settings > Secrets and variables > Actions):
+#   ANDROID_KEYSTORE_BASE64   the upload keystore (.jks), base64-encoded
+#   ANDROID_KEYSTORE_PASSWORD keystore password
+#   ANDROID_KEY_ALIAS         key alias (e.g. upload)
+#   ANDROID_KEY_PASSWORD      key password (often the same as the keystore password)
+
+on:
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+    inputs:
+      host:
+        description: 'Portal domain (no https://). Blank = value in android/gradle.properties'
+        required: false
+      version_code:
+        description: 'Version code (must go up by 1 for every Play upload). Blank = gradle.properties'
+        required: false
+      version_name:
+        description: 'Version name shown to users, e.g. 1.0.1. Blank = gradle.properties'
+        required: false
+      create_keystore:
+        description: 'First time only: create a new upload keystore (needs ANDROID_KEYSTORE_PASSWORD secret)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Create a new upload keystore
+        if: github.event_name == 'workflow_dispatch' && inputs.create_keystore
+        env:
+          PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$PASS" ]; then echo "::error::Add the ANDROID_KEYSTORE_PASSWORD secret first (at least 6 characters)."; exit 1; fi
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/upload.jks" -alias upload -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$PASS" -keypass "$PASS" -dname "CN=IKR Accounts, O=Ikration, C=AE"
+          mkdir -p "$RUNNER_TEMP/newkey"
+          cp "$RUNNER_TEMP/upload.jks" "$RUNNER_TEMP/newkey/upload.jks"
+          base64 -w0 "$RUNNER_TEMP/upload.jks" > "$RUNNER_TEMP/newkey/upload.jks.base64.txt"
+          echo "New keystore created. Download the 'new-upload-keystore' artifact, keep upload.jks somewhere safe," >> $GITHUB_STEP_SUMMARY
+          echo "then save the contents of upload.jks.base64.txt as the ANDROID_KEYSTORE_BASE64 secret, and set ANDROID_KEY_ALIAS=upload and ANDROID_KEY_PASSWORD to the same password." >> $GITHUB_STEP_SUMMARY
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> $GITHUB_ENV
+          echo "ANDROID_KEY_ALIAS=upload" >> $GITHUB_ENV
+          echo "ANDROID_KEYSTORE_PASSWORD=$PASS" >> $GITHUB_ENV
+          echo "ANDROID_KEY_PASSWORD=$PASS" >> $GITHUB_ENV
+
+      - name: Upload the new keystore (download it and store it safely)
+        if: github.event_name == 'workflow_dispatch' && inputs.create_keystore
+        uses: actions/upload-artifact@v4
+        with:
+          name: new-upload-keystore
+          path: ${{ runner.temp }}/newkey
+          retention-days: 1
+
+      - name: Use the saved keystore
+        if: github.event_name == 'workflow_dispatch' && !inputs.create_keystore
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEYPASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KS" ]; then echo "::error::No ANDROID_KEYSTORE_BASE64 secret. Run this workflow once with 'create_keystore' ticked, or add your own keystore."; exit 1; fi
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> $GITHUB_ENV
+          echo "ANDROID_KEYSTORE_PASSWORD=$PASS" >> $GITHUB_ENV
+          echo "ANDROID_KEY_ALIAS=$ALIAS" >> $GITHUB_ENV
+          echo "ANDROID_KEY_PASSWORD=${KEYPASS:-$PASS}" >> $GITHUB_ENV
+
+      - name: Build
+        env:
+          HOST: ${{ inputs.host }}
+          VCODE: ${{ inputs.version_code }}
+          VNAME: ${{ inputs.version_name }}
+        run: |
+          ARGS=""
+          [ -n "$HOST" ] && ARGS="$ARGS -PtwaHost=$HOST"
+          [ -n "$VCODE" ] && ARGS="$ARGS -PtwaVersionCode=$VCODE"
+          [ -n "$VNAME" ] && ARGS="$ARGS -PtwaVersionName=$VNAME"
+          if [ -n "$ANDROID_KEYSTORE_PATH" ]; then
+            ./gradlew --no-daemon $ARGS bundleRelease assembleRelease
+          else
+            ./gradlew --no-daemon $ARGS assembleDebug
+          fi
+
+      - name: Signing fingerprint for assetlinks
+        if: env.ANDROID_KEYSTORE_PATH != ''
+        run: |
+          FP=$(keytool -list -v -keystore "$ANDROID_KEYSTORE_PATH" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk '/SHA256:/{print $2; exit}')
+          echo "### Upload key SHA-256 fingerprint" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "$FP" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "Add it (and the Play Console 'App signing key' SHA-256) to ANDROID_CERT_SHA256 in Vercel, comma-separated." >> $GITHUB_STEP_SUMMARY
+
+      - name: Collect outputs
+        run: |
+          mkdir -p out
+          find app/build/outputs -name '*.aab' -o -name '*.apk' | xargs -I{} cp {} out/
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ikr-accounts-android
+          path: android/out
+          retention-days: 14

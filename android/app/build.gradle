@@ -1,0 +1,58 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Values come from android/gradle.properties and can be overridden with -PtwaHost=... etc.
+def host = project.property('twaHost')
+def pkg = project.property('twaPackage')
+
+android {
+    namespace 'com.ikration.accounts'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId pkg
+        minSdk 24
+        targetSdk 36
+        versionCode Integer.parseInt(project.property('twaVersionCode').toString())
+        versionName project.property('twaVersionName')
+
+        resValue 'string', 'hostName', host
+        resValue 'string', 'launchUrl', "https://${host}/"
+        resValue 'string', 'providerAuthority', "${pkg}.fileprovider"
+        resValue 'string', 'assetStatements',
+            "[{\\\"relation\\\": [\\\"delegate_permission/common.handle_all_urls\\\"], \\\"target\\\": {\\\"namespace\\\": \\\"web\\\", \\\"site\\\": \\\"https://${host}\\\"}}]"
+    }
+
+    // Release signing comes from environment variables (set by the GitHub workflow from secrets).
+    signingConfigs {
+        release {
+            def ks = System.getenv('ANDROID_KEYSTORE_PATH')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (System.getenv('ANDROID_KEYSTORE_PATH')) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint { checkReleaseBuilds false }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

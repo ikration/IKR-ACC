@@ -36,9 +36,9 @@ export function Who({ u }: { u: User }) {
   return (
     <div className="who">
       <div><strong>{u.name}</strong></div>
-      <div className="muted small" style={{ color: '#8fb3aa' }}>{u.roles.join(', ')}</div>
+      <div className="muted small" style={{ color: 'var(--side-muted)' }}>{u.roles.join(', ')}</div>
       <div style={{ marginTop: '.5rem', display: 'flex', gap: '1rem' }}>
-        <Link href="/profile" style={{ color: '#9fd3c7' }}>Profile &amp; 2FA</Link>
+        <Link href="/profile" style={{ color: 'var(--side-accent)' }}>Profile &amp; 2FA</Link>
         <form action={logoutAction}><button>Sign out</button></form>
       </div>
     </div>

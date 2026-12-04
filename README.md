@@ -79,6 +79,11 @@ Notes for Vercel:
 - Attachments are stored in Postgres. Vercel caps a request at 4.5 MB, so the default limit there is 4 MB per file.
 - Sessions, lockout and audit all live in the database, so the app needs no other storage.
 
+## Install on phones
+
+- **Android app (Google Play):** see [android/README.md](android/README.md). The app is built by the *Android app* GitHub workflow.
+- **Without the store:** open the portal in Chrome (Android) or Safari (iPhone) and choose *Add to Home screen* / *Install app*. It opens full-screen with the IKR icon.
+
 ## Configuration (`.env`)
 
 | Variable | Purpose |
