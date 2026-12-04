@@ -1,3 +1,4 @@
+import { FilterForm } from '@/components/FilterForm';
 import Link from 'next/link';
 import { requireAdminPage } from '@/lib/adminguard';
 import { q } from '@/lib/db';
@@ -21,20 +22,20 @@ export default async function Audit({ searchParams }: { searchParams: Promise<Re
   return (
     <>
       <PageHead title="Audit log" sub="Every create, edit, approval, rejection, void, sign-in and setting change. The log cannot be edited from the portal." />
-      <form className="filters" method="get">
+      <FilterForm>
         <div className="field"><label>Entity</label><select name="entity" defaultValue={sp.entity || ''}><option value="">All</option>{entities.map((e) => <option key={e.entity}>{e.entity}</option>)}</select></div>
         <div className="field"><label>Action</label><select name="action" defaultValue={sp.action || ''}><option value="">All</option>{actions.map((e) => <option key={e.action}>{e.action}</option>)}</select></div>
         <div className="field"><label>User</label><select name="user" defaultValue={sp.user || ''}><option value="">All</option>{users.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></div>
         <div className="field"><label>From</label><input type="date" name="from" defaultValue={sp.from} /></div>
         <div className="field"><label>To</label><input type="date" name="to" defaultValue={sp.to} /></div>
         <button>Apply</button>
-      </form>
+      </FilterForm>
       <div className="tablewrap"><table>
         <thead><tr><th>When</th><th>Who</th><th>Entity</th><th>Action</th><th className="wrap">Reason</th><th className="wrap">Old</th><th className="wrap">New</th><th>IP</th></tr></thead>
         <tbody>{rows.map((l) => (
           <tr key={l.id}>
             <td>{fmtDateTime(l.at)}</td><td>{l.who ?? 'system'}</td>
-            <td>{l.entity === 'transaction' ? <Link href={`/entries/${l.entity_id}`}>entry #{l.entity_id}</Link> : `${l.entity} ${l.entity_id ?? ''}`}</td>
+            <td>{l.entity === 'transaction' ? <Link prefetch={false} href={`/entries/${l.entity_id}`}>entry #{l.entity_id}</Link> : `${l.entity} ${l.entity_id ?? ''}`}</td>
             <td>{l.action}</td><td className="wrap">{l.reason}</td>
             <td className="wrap">{l.old_values && <pre className="json">{JSON.stringify(l.old_values)}</pre>}</td>
             <td className="wrap">{l.new_values && <pre className="json">{JSON.stringify(l.new_values)}</pre>}</td><td>{l.ip}</td>

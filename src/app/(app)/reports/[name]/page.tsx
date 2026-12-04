@@ -36,8 +36,8 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
   return (
     <>
       <PageHead title={report.title} sub={report.subtitle}>
-        <a className="btn secondary" href={`/api/reports/${name}?format=xlsx&${qs}`}>Export Excel</a>
-        <a className="btn secondary" href={`/api/reports/${name}?format=pdf&${qs}`}>Export PDF</a>
+        <a className="btn secondary" data-download href={`/api/reports/${name}?format=xlsx&${qs}`}>Export Excel</a>
+        <a className="btn secondary" data-download href={`/api/reports/${name}?format=pdf&${qs}`}>Export PDF</a>
       </PageHead>
       <FilterBar sp={sp} show={def.filters} projects={lk.projects} clients={lk.clients} heads={lk.heads.filter((h: any) => h.category === 'cost')} partners={lk.partners}>
         {def.filters.includes('account') && (

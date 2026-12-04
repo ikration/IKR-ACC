@@ -1,5 +1,6 @@
 import 'server-only';
 import crypto from 'node:crypto';
+import { cache } from 'react';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { q, q1 } from './db';
@@ -64,38 +65,44 @@ async function currentSession(): Promise<SessionRow | null> {
   return row;
 }
 
-export async function loadUser(userId: number): Promise<User | null> {
-  const u = await q1<any>(
-    `SELECT u.*, COALESCE(array_agg(DISTINCT r.code) FILTER (WHERE r.code IS NOT NULL), '{}') AS roles,
-            COALESCE(array_agg(DISTINCT up.project_id) FILTER (WHERE up.project_id IS NOT NULL), '{}') AS project_ids
-       FROM users u
-       LEFT JOIN user_roles ur ON ur.user_id = u.id
-       LEFT JOIN roles r ON r.id = ur.role_id
-       LEFT JOIN user_projects up ON up.user_id = u.id
-      WHERE u.id = $1 AND u.active
-      GROUP BY u.id`,
-    [userId],
-  );
-  if (!u) return null;
-  return {
-    id: u.id,
-    email: u.email,
-    name: u.name,
-    roles: u.roles,
-    restrictProjects: u.restrict_projects,
-    projectIds: u.project_ids,
-    totpEnabled: u.totp_enabled,
-    mustChangePassword: u.must_change_password,
-  };
-}
+const toUser = (u: any): User => ({
+  id: u.id,
+  email: u.email,
+  name: u.name,
+  roles: u.roles,
+  restrictProjects: u.restrict_projects,
+  projectIds: u.project_ids,
+  totpEnabled: u.totp_enabled,
+  mustChangePassword: u.must_change_password,
+});
 
-/** Returns the signed-in user, or null. Touches the session (sliding idle timeout). */
-export async function getUser(): Promise<User | null> {
-  const s = await currentSession();
-  if (!s || s.mfa_pending) return null;
-  await q('UPDATE sessions SET last_seen_at = now() WHERE id=$1', [s.id]);
-  return loadUser(s.user_id);
-}
+/**
+ * Returns the signed-in user, or null. One database round trip: checks the session, slides the idle timeout
+ * (at most once a minute) and loads the user with roles and projects. Memoised for the request, so the layout,
+ * the page and its components share it.
+ */
+export const getUser = cache(async (): Promise<User | null> => {
+  const jar = await cookies();
+  const t = jar.get(SESSION_COOKIE)?.value;
+  if (!t) return null;
+  const st = await getSettings();
+  const row = await q1<any>(
+    `WITH s AS (
+       SELECT id, user_id, mfa_pending, last_seen_at, (last_seen_at > now() - ($2 || ' minutes')::interval) AS idle_ok
+         FROM sessions WHERE id=$1 AND expires_at > now()),
+     touch AS (
+       UPDATE sessions x SET last_seen_at = now() FROM s
+        WHERE x.id = s.id AND s.idle_ok AND NOT s.mfa_pending AND s.last_seen_at < now() - interval '1 minute' RETURNING 1),
+     gone AS (DELETE FROM sessions x USING s WHERE x.id = s.id AND NOT s.idle_ok RETURNING 1)
+     SELECT s.idle_ok, s.mfa_pending, u.*,
+            ARRAY(SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id) AS roles,
+            ARRAY(SELECT up.project_id FROM user_projects up WHERE up.user_id = u.id) AS project_ids
+       FROM s JOIN users u ON u.id = s.user_id AND u.active`,
+    [sha256(t), String(st.session_idle_minutes)],
+  );
+  if (!row || !row.idle_ok || row.mfa_pending) return null;
+  return toUser(row);
+});
 
 export async function getPendingMfaUserId(): Promise<number | null> {
   const s = await currentSession();

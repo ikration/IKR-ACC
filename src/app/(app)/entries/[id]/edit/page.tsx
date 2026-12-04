@@ -12,6 +12,7 @@ import { updateEntryAction } from '../../actions';
 export default async function EditEntry({ params }: { params: Promise<{ id: string }> }) {
   const u = await requireUser();
   const { id } = await params;
+  if (!/^\d{1,9}$/.test(id)) notFound();
   const t = await q1<any>('SELECT * FROM transactions WHERE id=$1', [Number(id)]);
   if (!t) notFound();
   if (!canEditTxn(u, t)) return <div className="alert err">You can only edit your own pending or rejected entries. Approved entries can never be edited; an admin can void them.</div>;

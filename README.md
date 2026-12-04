@@ -49,6 +49,13 @@ Re-importing with “Replace” swaps only previously imported entries; entries 
 
 Verified on the four supplied workbooks: 37/37 Overview figures match, and the Xoom test case passes.
 
+## Speed and feedback
+
+Lists are paginated on the server (50 rows), totals are computed in the database, master data is cached until an
+admin changes it, and every click shows a busy button, a top progress bar, skeletons and a toast. Entry forms carry a
+one-time key, so a double click or retry never creates two entries. Requests or queries slower than 1 second are
+listed under **Admin → Performance**. Details, measurements and rollback steps: [docs/PERFORMANCE_REPORT.md](docs/PERFORMANCE_REPORT.md).
+
 ## Deploy on Vercel (with Neon Postgres)
 
 The app is ready for Vercel as is. Database migrations and the seed run automatically on every deploy (`vercel-build`), recurring entries run from a Vercel cron, and backups run from GitHub Actions.

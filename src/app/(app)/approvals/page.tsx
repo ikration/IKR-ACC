@@ -1,46 +1,40 @@
 import Link from 'next/link';
 import { requireUser } from '@/lib/auth';
 import { q } from '@/lib/db';
-import { TXN_SELECT } from '@/lib/queries';
+import { txnSelect } from '@/lib/queries';
+import { ApprovalQueue, type QueueRow } from '@/components/ApprovalQueue';
 import { canCheck, canMake, projectFilter } from '@/lib/perms';
 import { fmtAmt, fmtDate, TYPE_LABELS } from '@/lib/format';
-import { Flash, PageHead, Status } from '@/components/ui';
-import { approveAction, rejectAction } from '../entries/actions';
+import { Flash, PageHead, Pager, Status } from '@/components/ui';
 
 export default async function Approvals({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const u = await requireUser();
   const sp = await searchParams;
   const params: unknown[] = [];
   const pf = projectFilter(u, 't.project_id', params);
-  const pending = await q<any>(`${TXN_SELECT} WHERE t.status='pending' AND ${pf} ORDER BY t.created_at`, params);
-  const toCheck = canCheck(u) ? pending.filter((t) => t.created_by !== u.id) : [];
-  const mine = canMake(u) ? await q<any>(`${TXN_SELECT} WHERE t.created_by=$1 AND t.status IN ('pending','rejected') ORDER BY t.status DESC, t.created_at DESC`, [u.id]) : [];
+  params.push(u.id);
+  const me = `$${params.length}`;
+  const waitingWhere = `t.status='pending' AND t.created_by IS DISTINCT FROM ${me} AND ${pf}`;
+  const page = Math.max(1, Math.floor(Number(sp.page)) || 1);
+  // one page (50, oldest first) of the waiting entries, their count, and my own open entries, in parallel
+  const [toCheck, waiting, mine] = await Promise.all([
+    canCheck(u) ? q<any>(`${txnSelect(`(SELECT t.* FROM transactions t WHERE ${waitingWhere} ORDER BY t.created_at, t.id LIMIT 50 OFFSET ${(page - 1) * 50})`)} ORDER BY t.created_at, t.id`, params) : Promise.resolve([]),
+    canCheck(u) ? q<{ n: number }>(`SELECT COUNT(*)::int AS n FROM transactions t WHERE ${waitingWhere}`, params) : Promise.resolve([{ n: 0 }]),
+    canMake(u) ? q<any>(`${txnSelect(`(SELECT t.* FROM transactions t WHERE t.created_by=$1 AND t.status IN ('pending','rejected') ORDER BY t.status DESC, t.created_at DESC LIMIT 100)`)} ORDER BY t.status DESC, t.created_at DESC`, [u.id]) : Promise.resolve([]),
+  ]);
+  const queue: QueueRow[] = toCheck.map((t: any) => ({
+    id: t.id, serial_no: t.serial_no, txn_date: fmtDate(t.txn_date), type_label: TYPE_LABELS[t.type], project: t.project, particular: t.particular,
+    payer: t.paid_by ? (t.paid_by === 'company' ? `Company · ${t.account}` : `${t.partner} · ${t.method ?? ''}`) : null, amount: fmtAmt(t.amount), creator: t.creator,
+  }));
   return (
     <>
       <PageHead title="Approvals" sub="Checkers approve or reject entries made by others. Nobody can approve their own entry." />
       <Flash sp={sp} />
       {canCheck(u) && (
         <>
-          <h2>Waiting for your check ({toCheck.length})</h2>
-          {!toCheck.length ? <div className="card muted">Nothing to check. 🎉</div> : (
-            <div className="tablewrap"><table>
-              <thead><tr><th>Entry</th><th>Date</th><th>Type</th><th>Project</th><th className="wrap">Particular</th><th className="num">AED</th><th>Made by</th><th>Decision</th></tr></thead>
-              <tbody>{toCheck.map((t) => (
-                <tr key={t.id}>
-                  <td><Link href={`/entries/${t.id}`}>#{t.serial_no}</Link></td><td>{fmtDate(t.txn_date)}</td><td>{TYPE_LABELS[t.type]}</td><td>{t.project ?? '—'}</td>
-                  <td className="wrap">{t.particular}{t.paid_by && <div className="muted small">{t.paid_by === 'company' ? `Company · ${t.account}` : `${t.partner} · ${t.method ?? ''}`}</div>}</td>
-                  <td className="num">{fmtAmt(t.amount)}</td><td>{t.creator}</td>
-                  <td>
-                    <div className="inline-form">
-                      <form action={approveAction}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="back" value="/approvals" /><button className="small">Approve</button></form>
-                      <form action={rejectAction} className="inline-form"><input type="hidden" name="id" value={t.id} /><input type="hidden" name="back" value="/approvals" />
-                        <input name="reason" placeholder="Reason to reject" required minLength={3} style={{ minWidth: 150 }} /><button className="small danger">Reject</button></form>
-                    </div>
-                  </td>
-                </tr>
-              ))}</tbody>
-            </table></div>
-          )}
+          <h2>Waiting for your check ({waiting[0].n})</h2>
+          {!queue.length ? <div className="card muted">Nothing to check. 🎉</div> : <ApprovalQueue rows={queue} />}
+          <Pager page={page} pages={Math.max(1, Math.ceil(waiting[0].n / 50))} count={waiting[0].n} sp={sp} base="/approvals" />
         </>
       )}
       {canMake(u) && (
@@ -51,7 +45,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
               <thead><tr><th>Entry</th><th>Date</th><th>Type</th><th>Project</th><th className="wrap">Particular</th><th className="num">AED</th><th>Status</th><th className="wrap">Rejection reason</th></tr></thead>
               <tbody>{mine.map((t) => (
                 <tr key={t.id} className={t.status}>
-                  <td><Link href={`/entries/${t.id}`}>#{t.serial_no}</Link></td><td>{fmtDate(t.txn_date)}</td><td>{TYPE_LABELS[t.type]}</td><td>{t.project ?? '—'}</td>
+                  <td><Link prefetch={false} href={`/entries/${t.id}`}>#{t.serial_no}</Link></td><td>{fmtDate(t.txn_date)}</td><td>{TYPE_LABELS[t.type]}</td><td>{t.project ?? '—'}</td>
                   <td className="wrap">{t.particular}</td><td className="num">{fmtAmt(t.amount)}</td><td><Status s={t.status} /></td><td className="wrap">{t.reject_reason}</td>
                 </tr>
               ))}</tbody>

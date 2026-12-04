@@ -1,4 +1,5 @@
 import 'server-only';
+import { cache } from 'react';
 import { q } from './db';
 import type { User } from './types';
 import { projectFilter } from './perms';
@@ -58,16 +59,29 @@ export async function partnerSettlement(u: User, f: Filters = {}): Promise<{ row
   const params: unknown[] = [];
   const where = txnWhere(u, f, params);
   const partnerCond = f.partnerId ? `WHERE p.id = ${Number(f.partnerId)}` : '';
+  // one pass over the transactions and one over the shares, grouped by partner (no per-partner subqueries)
   const rows = await q<PartnerSettlement>(
-    `WITH t AS (SELECT t.* FROM transactions t WHERE ${where})
+    `WITH t AS (SELECT t.* FROM transactions t WHERE ${where}),
+     sh AS (
+       SELECT s.partner_id,
+              SUM(s.amount) FILTER (WHERE t.type = 'sale') AS earnings,
+              SUM(s.amount) FILTER (WHERE t.type IN ('purchase','expense')) AS cost_share
+         FROM t JOIN transaction_shares s ON s.transaction_id = t.id
+        WHERE t.type IN ('sale','purchase','expense')
+        GROUP BY s.partner_id),
+     tp AS (
+       SELECT t.partner_id,
+              SUM(t.amount) FILTER (WHERE t.type IN ('purchase','expense') AND t.paid_by = 'partner') AS paid_personally,
+              SUM(t.amount) FILTER (WHERE t.type = 'capital') AS capital,
+              SUM(t.amount) FILTER (WHERE t.type = 'withdrawal') AS withdrawn,
+              SUM(t.amount) FILTER (WHERE t.type = 'undistributed' AND t.moved_to_txn_id IS NULL) AS undistributed
+         FROM t WHERE t.partner_id IS NOT NULL
+        GROUP BY t.partner_id)
      SELECT p.id AS partner_id, p.name AS partner,
-       COALESCE((SELECT SUM(s.amount) FROM t JOIN transaction_shares s ON s.transaction_id=t.id WHERE t.type='sale' AND s.partner_id=p.id),0) AS earnings,
-       COALESCE((SELECT SUM(s.amount) FROM t JOIN transaction_shares s ON s.transaction_id=t.id WHERE t.type IN ('purchase','expense') AND s.partner_id=p.id),0) AS cost_share,
-       COALESCE((SELECT SUM(t.amount) FROM t WHERE t.type IN ('purchase','expense') AND t.paid_by='partner' AND t.partner_id=p.id),0) AS paid_personally,
-       COALESCE((SELECT SUM(t.amount) FROM t WHERE t.type='capital' AND t.partner_id=p.id),0) AS capital,
-       COALESCE((SELECT SUM(t.amount) FROM t WHERE t.type='withdrawal' AND t.partner_id=p.id),0) AS withdrawn,
-       COALESCE((SELECT SUM(t.amount) FROM t WHERE t.type='undistributed' AND t.moved_to_txn_id IS NULL AND t.partner_id=p.id),0) AS undistributed
-     FROM partners p ${partnerCond}
+       COALESCE(sh.earnings, 0) AS earnings, COALESCE(sh.cost_share, 0) AS cost_share,
+       COALESCE(tp.paid_personally, 0) AS paid_personally, COALESCE(tp.capital, 0) AS capital,
+       COALESCE(tp.withdrawn, 0) AS withdrawn, COALESCE(tp.undistributed, 0) AS undistributed
+     FROM partners p LEFT JOIN sh ON sh.partner_id = p.id LEFT JOIN tp ON tp.partner_id = p.id ${partnerCond}
      ORDER BY p.sort_order, p.id`,
     params,
   );
@@ -127,10 +141,11 @@ export async function projectTotals(u: User, f: Filters = {}): Promise<ProjectTo
        COALESCE(SUM(t.amount) FILTER (WHERE t.type='withdrawal'),0) AS withdrawn,
        COALESCE(SUM(t.amount) FILTER (WHERE t.type='capital'),0) AS capital,
        COALESCE(SUM(t.amount) FILTER (WHERE t.type IN ('purchase','expense') AND t.paid_by='company'),0) AS costs_company,
-       (SELECT COUNT(*) FROM transactions x WHERE x.project_id=p.id AND x.status='pending') AS pending
+       COALESCE(MAX(pc.n), 0) AS pending
      FROM projects p
      LEFT JOIN clients c ON c.id = p.client_id
      LEFT JOIN t ON t.project_id = p.id
+     LEFT JOIN (SELECT project_id, COUNT(*)::int AS n FROM transactions WHERE status = 'pending' GROUP BY project_id) pc ON pc.project_id = p.id
      WHERE ${pw.join(' AND ')}
      GROUP BY p.id, c.name
      ORDER BY p.status, p.name`,
@@ -210,6 +225,37 @@ export async function accountLedger(accountId: number, from?: string, to?: strin
   return { account: acct, opening, lines: out, closing: out.length ? out[out.length - 1].balance : opening };
 }
 
+/**
+ * One page (50 lines) of an account ledger. Running balances are computed in the database with a window SUM, so
+ * the page never has to load every movement of the account.
+ */
+export async function accountLedgerPage(accountId: number, opts: { from?: string; to?: string; unreconciled?: boolean; page?: number }) {
+  const acct = (await q<any>('SELECT * FROM accounts WHERE id=$1', [accountId]))[0];
+  if (!acct) return null;
+  const size = 50;
+  const range = `($2::date IS NULL OR l.txn_date >= $2::date) AND ($3::date IS NULL OR l.txn_date <= $3::date) AND (NOT $4::boolean OR NOT l.reconciled)`;
+  const base = `WITH m AS (${MOVEMENTS_SQL}),
+    l AS (SELECT m.*, SUM(m.amt_in - m.amt_out) OVER (ORDER BY m.txn_date, m.id, m.amt_in ROWS UNBOUNDED PRECEDING) AS run FROM m WHERE m.acct = $1)`;
+  const args = [accountId, opts.from ?? null, opts.to ?? null, !!opts.unreconciled];
+  const [sum] = await q<{ opening: number; closing: number; n: number }>(
+    `${base} SELECT COALESCE(SUM(l.amt_in - l.amt_out) FILTER (WHERE $2::date IS NOT NULL AND l.txn_date < $2::date), 0) AS opening,
+            COALESCE(SUM(l.amt_in - l.amt_out) FILTER (WHERE $3::date IS NULL OR l.txn_date <= $3::date), 0) AS closing,
+            COUNT(*) FILTER (WHERE ${range})::int AS n
+       FROM l`, args);
+  const pages = Math.max(1, Math.ceil(sum.n / size));
+  const page = Math.min(Math.max(1, opts.page || 1), pages);
+  const lines = await q<LedgerLine>(
+    `${base} SELECT l.id, l.txn_date, l.type, p.name AS project, l.particular, l.comments, l.reconciled, l.serial_no,
+            COALESCE(pa.name, c.name) AS party, l.amt_in, l.amt_out, $5::numeric + l.run AS balance
+       FROM l LEFT JOIN projects p ON p.id = l.project_id LEFT JOIN partners pa ON pa.id = l.partner_id LEFT JOIN clients c ON c.id = l.client_id
+      WHERE ${range}
+      ORDER BY l.txn_date, l.id, l.amt_in LIMIT ${size} OFFSET $6`, [...args, acct.opening_balance, (page - 1) * size]);
+  return {
+    account: acct, lines, page, pages, count: sum.n,
+    opening: acct.opening_balance + sum.opening, closing: acct.opening_balance + sum.closing,
+  };
+}
+
 export type Receivable = { client_id: number; client: string; sales: number; received: number; outstanding: number;
   b0_30: number; b31_60: number; b61_90: number; b90: number };
 
@@ -250,9 +296,38 @@ export async function receivables(u: User, f: Filters = {}, asOf?: string): Prom
   return out.sort((a, b) => b.outstanding - a.outstanding);
 }
 
-export async function pendingCount(u: User): Promise<number> {
+/** Per request (the layout and the dashboard both need it). */
+export const pendingCount = cache(async (u: User): Promise<number> => {
   const params: unknown[] = [];
   const pf = projectFilter(u, 't.project_id', params);
   const r = await q<{ n: number }>(`SELECT COUNT(*)::int AS n FROM transactions t WHERE t.status='pending' AND ${pf}`, params);
   return r[0].n;
+});
+
+export type ReceivableTotal = { client_id: number; client: string; sales: number; received: number; outstanding: number };
+
+/** Receivables per client totalled in the database (no ageing), for the dashboard. */
+export async function receivableTotals(u: User): Promise<ReceivableTotal[]> {
+  const params: unknown[] = [];
+  const where = txnWhere(u, {}, params);
+  return q<ReceivableTotal>(
+    `SELECT c.id AS client_id, c.name AS client,
+            COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'sale'), 0) AS sales,
+            COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'receipt'), 0) AS received,
+            COALESCE(SUM(CASE t.type WHEN 'sale' THEN t.amount ELSE -t.amount END), 0) AS outstanding
+       FROM transactions t LEFT JOIN projects p ON p.id = t.project_id
+       JOIN clients c ON c.id = COALESCE(t.client_id, p.client_id)
+      WHERE ${where} AND t.type IN ('sale','receipt')
+      GROUP BY c.id
+      ORDER BY outstanding DESC`,
+    params,
+  );
+}
+
+/** Pending entries by type, for the dashboard warning. */
+export async function pendingByType(u: User) {
+  const params: unknown[] = [];
+  const pf = projectFilter(u, 't.project_id', params);
+  return q<{ type: string; n: number; amt: number }>(
+    `SELECT type, COUNT(*)::int AS n, SUM(amount) AS amt FROM transactions t WHERE status='pending' AND ${pf} GROUP BY type ORDER BY type`, params);
 }

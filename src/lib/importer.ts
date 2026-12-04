@@ -1,8 +1,9 @@
 import ExcelJS from 'exceljs';
+import { invalidate, TAG } from './cache';
+import { ValidationError } from './errors';
 import type { PoolClient } from 'pg';
 import { q, q1, tx } from './db';
 import { audit } from './audit';
-import { insertTxn } from './txn';
 
 /**
  * Reads the old per-project workbooks: sheets Sales, Receipts, Purchase Cost, Expenses, Withrawal, Additionl Exp,
@@ -222,13 +223,53 @@ export async function parseWorkbook(buf: Buffer | ArrayBuffer, partnerNames: { n
   return { rows, warnings, overview, sheets };
 }
 
+/**
+ * Inserts many entries in a few statements instead of several round trips per row: serial numbers are reserved
+ * once per project and type (under the same lock as single entries), rows go in as one JSON array, shares as another.
+ */
+async function insertBatch(c: PoolClient, batch: { row: Record<string, any>; shares: { partner_id: number; share_pct: number; amount: number }[] }[]) {
+  if (!batch.length) return;
+  const next = new Map<string, number>();
+  for (const b of batch) {
+    const k = `${b.row.project_id ?? 0}:${b.row.type}`;
+    if (!next.has(k)) {
+      await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`serial:${k}`]);
+      const r = await q1<{ n: number }>('SELECT COALESCE(MAX(serial_no),0)+1 AS n FROM transactions WHERE project_id IS NOT DISTINCT FROM $1 AND type=$2', [b.row.project_id ?? null, b.row.type], c);
+      next.set(k, r!.n);
+    }
+    b.row.serial_no = next.get(k)!;
+    next.set(k, b.row.serial_no + 1);
+  }
+  const cols = [...new Set(batch.flatMap((b) => Object.keys(b.row)))];
+  for (let i = 0; i < batch.length; i += 500) {
+    const part = batch.slice(i, i + 500);
+    const ids = await q<{ id: number; project_id: number | null; type: string; serial_no: number }>(
+      `INSERT INTO transactions(${cols.join(',')})
+       SELECT ${cols.join(',')} FROM json_populate_recordset(NULL::transactions, $1::json)
+       RETURNING id, project_id, type, serial_no`,
+      [JSON.stringify(part.map((b) => b.row))], c);
+    const idOf = new Map(ids.map((r) => [`${r.project_id ?? 0}:${r.type}:${r.serial_no}`, r.id]));
+    const shares = part.flatMap((b) => b.shares.map((s) => ({ ...s, transaction_id: idOf.get(`${b.row.project_id ?? 0}:${b.row.type}:${b.row.serial_no}`) })));
+    if (shares.some((s) => !s.transaction_id)) throw new Error('Import: could not match inserted rows');
+    if (shares.length) {
+      await q(`INSERT INTO transaction_shares(transaction_id, partner_id, share_pct, amount)
+               SELECT transaction_id, partner_id, share_pct, amount FROM json_populate_recordset(NULL::transaction_shares, $1::json)`, [JSON.stringify(shares)], c);
+    }
+  }
+}
+
 const headKey = (s: string) => norm(s).replace(/clound/g, 'cloud').replace(/ expenses?$/, '').replace(/ exp$/, '');
 
 /** Inserts parsed rows into a project as APPROVED, imported entries. */
 export async function commitImport(opts: {
-  projectId: number; parsed: Parsed; userId: number; defaultAccountId: number; replace: boolean; filename: string;
+  projectId: number; parsed: Parsed; userId: number; defaultAccountId: number; replace: boolean; filename: string; batchId?: number;
 }) {
   return tx(async (c: PoolClient) => {
+    if (opts.batchId) {
+      // claim the batch inside the transaction: a second click (or tab) waits, then finds it committed and stops
+      const claimed = await q1('UPDATE import_batches SET status=\'committed\', committed_at=now() WHERE id=$1 AND status=\'preview\' RETURNING id', [opts.batchId], c);
+      if (!claimed) throw new ValidationError('This workbook has already been imported (or was discarded).');
+    }
     const project = await q1<any>('SELECT * FROM projects WHERE id=$1', [opts.projectId], c);
     if (!project) throw new Error('Project not found');
     if (opts.replace) {
@@ -260,13 +301,19 @@ export async function commitImport(opts: {
       }
       return h.id;
     };
+    const clientIds = new Map<string, number>(); // each client name is looked up once, not once per row
     const client = async (name: string | null) => {
       if (!name) return project.client_id;
-      await q('INSERT INTO clients(name) VALUES ($1) ON CONFLICT (name) DO NOTHING', [name.trim()], c);
-      return (await q1<any>('SELECT id FROM clients WHERE name=$1', [name.trim()], c)).id;
+      const k = name.trim();
+      if (!clientIds.has(k)) {
+        await q('INSERT INTO clients(name) VALUES ($1) ON CONFLICT (name) DO NOTHING', [k], c);
+        clientIds.set(k, (await q1<any>('SELECT id FROM clients WHERE name=$1', [k], c)).id);
+      }
+      return clientIds.get(k)!;
     };
     const meta = { status: 'approved', imported: true, tag: IMPORT_TAG, created_by: opts.userId, approved_by: opts.userId, approved_at: new Date() };
     let n = 0;
+    const batch: { row: Record<string, any>; shares: { partner_id: number; share_pct: number; amount: number }[] }[] = [];
     for (const r of opts.parsed.rows) {
       const base: Record<string, any> = {
         type: r.type, project_id: project.id, txn_date: r.txn_date, particular: r.particular, comments: r.comments, client_id: null, head_id: null,
@@ -291,9 +338,11 @@ export async function commitImport(opts: {
         base.partner_id = pid(r.partner);
         if (r.type !== 'undistributed') shares = defaults.map((d) => ({ partner_id: d.partner_id, share_pct: d.cost_pct, amount: (r.amount * d.cost_pct) / 100 }));
       }
-      await insertTxn(c, base, shares, meta);
+      batch.push({ row: { ...base, ...meta }, shares });
       n++;
     }
+    await insertBatch(c, batch);
+    invalidate(TAG.master); // the import may add heads and clients
     await audit({ entity: 'project', entityId: project.id, action: 'import', userId: opts.userId, reason: `${n} entries imported from ${opts.filename}`, newValues: { sheets: opts.parsed.sheets } }, c);
     return n;
   });

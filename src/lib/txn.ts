@@ -5,7 +5,7 @@ import { audit, diff } from './audit';
 import type { User } from './types';
 import { PermissionError, ValidationError } from './errors';
 export { ValidationError } from './errors';
-import { assert, canApproveTxn, canEditTxn, canMake, canSeeCompany, canSeeProject, canVoidTxn } from './perms';
+import { assert, canApproveTxn, canCheck, canEditTxn, canMake, canSeeCompany, canSeeProject, canVoidTxn } from './perms';
 import { r2 } from './format';
 
 export type EntryInput = {
@@ -214,12 +214,23 @@ export async function insertTxn(
   return r!.id;
 }
 
-export async function createEntry(u: User, input: EntryInput, files: File[] = [], extra: Record<string, any> = {}) {
+/**
+ * Creates a PENDING entry. `requestKey` (an idempotency key, one per form) makes a repeated submission (double
+ * click, refresh, retry after a timeout) return the entry already created instead of creating a second one.
+ */
+export async function createEntry(u: User, input: EntryInput, files: File[] = [], extra: Record<string, any> = {}, requestKey?: string | null) {
   assert(canMake(u), 'Only makers can create entries.');
   const { row, shares } = await normalise(input);
   scopeCheck(u, row.project_id);
+  const key = requestKey && /^[\w:-]{8,100}$/.test(requestKey) ? requestKey : null;
   return tx(async (c) => {
-    const id = await insertTxn(c, row, shares, { status: 'pending', created_by: u.id, ...extra });
+    if (key) {
+      // the same key from the same user waits here for the first submission, then finds its entry
+      await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`req:${u.id}:${key}`]);
+      const done = await q1<{ id: number }>('SELECT id FROM transactions WHERE created_by=$1 AND request_key=$2', [u.id, key], c);
+      if (done) return done.id;
+    }
+    const id = await insertTxn(c, row, shares, { status: 'pending', created_by: u.id, ...(key ? { request_key: key } : {}), ...extra });
     await saveFiles(c, id, files, u.id);
     await audit({ entity: 'transaction', entityId: id, action: 'create', userId: u.id, newValues: { ...row, shares, ...extra } }, c);
     return id;
@@ -269,11 +280,40 @@ export async function deleteEntry(u: User, id: number) {
   });
 }
 
+/**
+ * Fast path for approve / reject: one atomic statement that changes the status and writes the audit row, only if
+ * the entry is still pending, was made by someone else, is in the checker's projects and is not a move request.
+ * Returns false when any of that does not hold; the caller then takes the full path, which explains why.
+ */
+async function decideFast(u: User, id: number, to: 'approved' | 'rejected', reason?: string): Promise<boolean> {
+  if (!canCheck(u)) return false;
+  const params: unknown[] = [id, u.id, reason ?? null, to === 'approved' ? 'approve' : 'reject', JSON.stringify({ status: to })];
+  // as scopeOk(): a project-restricted checker may only decide entries of their own projects (never company-level ones)
+  const scope = u.restrictProjects ? `AND project_id = ANY($${params.push(u.projectIds)}::int[])` : '';
+  const set = to === 'approved' ? `status='approved', approved_by=$2, approved_at=now()` : `status='rejected', rejected_by=$2, rejected_at=now(), reject_reason=$3`;
+  const r = await q1<{ id: number }>(
+    `WITH upd AS (
+       UPDATE transactions SET ${set}
+        WHERE id=$1 AND status='pending' AND created_by IS DISTINCT FROM $2 AND source_txn_id IS NULL ${scope}
+        RETURNING id),
+     log AS (
+       INSERT INTO audit_log(entity, entity_id, action, user_id, reason, old_values, new_values)
+       SELECT 'transaction', upd.id::text, $4, $2, $3, '{"status":"pending"}'::jsonb, $5::jsonb FROM upd)
+     SELECT id FROM upd`,
+    params,
+  );
+  return !!r;
+}
+
 export async function approveEntry(u: User, id: number) {
+  if (await decideFast(u, id, 'approved')) return;
   return tx(async (c) => {
     const cur = await q1<any>('SELECT * FROM transactions WHERE id=$1 FOR UPDATE', [id], c);
     if (!cur) throw new ValidationError('Entry not found.');
     if (cur.created_by === u.id) throw new PermissionError('You cannot approve your own entry.');
+    // a repeated request (double click, retry) finds the row already approved by this user: nothing to do again
+    if (cur.status === 'approved' && cur.approved_by === u.id) return;
+    if (cur.status !== 'pending') throw new ValidationError(`This entry is no longer pending: it is already ${cur.status}.`);
     assert(canApproveTxn(u, cur), 'Only a checker can approve pending entries.');
     if (cur.source_txn_id) {
       const src = await q1<any>('SELECT * FROM transactions WHERE id=$1 FOR UPDATE', [cur.source_txn_id], c);
@@ -288,10 +328,13 @@ export async function approveEntry(u: User, id: number) {
 
 export async function rejectEntry(u: User, id: number, reason: string) {
   if (!reason || reason.trim().length < 3) throw new ValidationError('A reason is required to reject an entry.');
+  if (await decideFast(u, id, 'rejected', reason.trim())) return;
   return tx(async (c) => {
     const cur = await q1<any>('SELECT * FROM transactions WHERE id=$1 FOR UPDATE', [id], c);
     if (!cur) throw new ValidationError('Entry not found.');
     if (cur.created_by === u.id) throw new PermissionError('You cannot review your own entry.');
+    if (cur.status === 'rejected' && cur.rejected_by === u.id) return; // repeated request
+    if (cur.status !== 'pending') throw new ValidationError(`This entry is no longer pending: it is already ${cur.status}.`);
     assert(canApproveTxn(u, cur), 'Only a checker can reject pending entries.');
     await q(`UPDATE transactions SET status='rejected', rejected_by=$1, rejected_at=now(), reject_reason=$2 WHERE id=$3`, [u.id, reason.trim(), id], c);
     await audit({ entity: 'transaction', entityId: id, action: 'reject', userId: u.id, reason: reason.trim(), oldValues: { status: 'pending' }, newValues: { status: 'rejected' } }, c);
@@ -303,6 +346,7 @@ export async function voidEntry(u: User, id: number, reason: string) {
   return tx(async (c) => {
     const cur = await q1<any>('SELECT * FROM transactions WHERE id=$1 FOR UPDATE', [id], c);
     if (!cur) throw new ValidationError('Entry not found.');
+    if (cur.status === 'voided') return; // repeated request: already voided
     assert(canVoidTxn(u, cur), 'Only an admin can void an approved entry.');
     if (cur.moved_to_txn_id) throw new ValidationError('This undistributed expense has been moved. Void the purchase/expense it was moved into first.');
     if (cur.source_txn_id) {
@@ -331,7 +375,7 @@ export async function moveUndistributed(u: User, id: number, toType: 'purchase' 
     amount: src.amount, paid_by: 'partner', partner_id: src.partner_id, method: src.method, account_id: null, to_account_id: null,
     comments: [src.comments, `Moved from Undistributed #${src.serial_no}`].filter(Boolean).join(' · '), shares: [],
   };
-  return createEntry(u, input, [], { source_txn_id: id });
+  return createEntry(u, input, [], { source_txn_id: id }, `move:${id}`);
 }
 
 // Vercel functions accept request bodies up to 4.5 MB by default, so keep uploads under that there.

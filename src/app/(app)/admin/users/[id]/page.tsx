@@ -9,6 +9,7 @@ import { userSecurityAction } from '../../actions';
 export default async function UserPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   await requireAdminPage();
   const { id } = await params;
+  if (!/^\d{1,9}$/.test(id)) notFound();
   const sp = await searchParams;
   const user = await q1<any>(`SELECT u.*, ARRAY(SELECT r.code FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id) AS roles,
      ARRAY(SELECT project_id FROM user_projects WHERE user_id=u.id) AS project_ids FROM users u WHERE u.id=$1`, [Number(id)]);

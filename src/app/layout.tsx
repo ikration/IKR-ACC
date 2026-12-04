@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import './feedback.css';
 import { RegisterSW } from '@/components/RegisterSW';
+import { Feedback } from '@/components/Feedback';
 
 export const metadata: Metadata = {
   title: 'IKR Accounts',
@@ -16,6 +18,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         {children}
         <RegisterSW />
+        <Feedback />
       </body>
     </html>
   );

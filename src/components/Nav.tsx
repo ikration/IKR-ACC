@@ -26,6 +26,7 @@ export function NavLinks({ u, pending }: { u: User; pending: number }) {
           <Link href="/admin/users">Users &amp; roles</Link>
           <Link href="/admin/setup">Master data</Link>
           <Link href="/admin/audit">Audit log</Link>
+          <Link href="/admin/performance">Performance</Link>
         </>
       )}
     </nav>

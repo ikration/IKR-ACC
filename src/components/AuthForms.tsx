@@ -1,9 +1,11 @@
 'use client';
 import { useActionState } from 'react';
 import Link from 'next/link';
+import { useStateToast } from './toast';
 import { loginAction, verify2faAction, forgotAction, resetAction, type FormState } from '@/app/(auth)/actions';
 
 function Msg({ s }: { s: FormState }) {
+  useStateToast(s);
   if (s?.error) return <div className="alert err">{s.error}</div>;
   if (s?.ok) return <div className="alert ok">{s.ok}</div>;
   return null;
@@ -15,7 +17,7 @@ export function LoginForm({ notice }: { notice?: string }) {
     <form action={action}>
       {notice && !s && <div className="alert info">{notice}</div>}
       <Msg s={s} />
-      <div className="field"><label htmlFor="email">E-mail</label><input id="email" name="email" type="email" autoComplete="username" required autoFocus /></div>
+      <div className="field"><label htmlFor="email">E-mail</label><input id="email" name="email" type="email" autoComplete="username" required autoFocus defaultValue={s?.email} key={s?.email ?? ''} /></div>
       <div className="field"><label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" required /></div>
       <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       <p className="small" style={{ textAlign: 'center' }}><Link href="/forgot">Forgot password?</Link></p>
