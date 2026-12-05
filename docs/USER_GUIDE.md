@@ -60,7 +60,7 @@ Cost of goods sold uses the moving average purchase cost. A trading entry with i
 
 ## Checker — you approve or reject
 
-1. Open **Approvals**. *Waiting for your check* lists every pending entry made by someone else (you never see your own there — nobody can approve their own entry).
+1. Open **Approvals**. *Waiting for your check* lists every pending entry made by someone else (you never see your own there — a maker cannot approve their own entry). Entries an **admin** makes are approved as soon as they are saved, so they never wait here. An admin who has older pending entries of their own sees **Approve my pending entries** under *My pending and rejected entries*.
 2. Open an entry to see all details and the attachment, or act straight from the list.
 3. **Approve** – the entry now counts in balances and reports.
 4. **Reject** – a **reason is required** (e.g. “Wrong month, should be October”). The maker sees it and can fix and resubmit.

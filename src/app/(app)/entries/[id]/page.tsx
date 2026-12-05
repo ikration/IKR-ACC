@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { requireUser } from '@/lib/auth';
 import { q, q1 } from '@/lib/db';
 import { TXN_SELECT } from '@/lib/queries';
-import { canApproveTxn, canEditTxn, canMake, canSeeCompany, canSeeProject, canVoidTxn } from '@/lib/perms';
+import { autoApproves, canApproveTxn, canEditTxn, canMake, canSeeCompany, canSeeProject, canVoidTxn } from '@/lib/perms';
 import { fmtAmt, fmtDate, fmtDateTime, TYPE_LABELS } from '@/lib/format';
 import { Flash, Money, PageHead, Status } from '@/components/ui';
 import { tradeLines, fmtQty } from '@/lib/trading';
@@ -37,7 +37,7 @@ export default async function EntryPage({ params, searchParams }: { params: Prom
         {t.project_id && <Link className="btn secondary" href={`/projects/${t.project_id}`}>Open project</Link>}
       </PageHead>
       <Flash sp={sp} />
-      {t.status === 'pending' && <div className="alert warn">Pending: this entry does not count in balances or reports until a checker approves it.{t.created_by === u.id && ' You cannot approve your own entry.'}</div>}
+      {t.status === 'pending' && <div className="alert warn">Pending: this entry does not count in balances or reports until a checker approves it.{t.created_by === u.id && (autoApproves(u) ? ' You entered it before admin entries were approved at once: approve it from Approvals with “Approve my pending entries”.' : ' You cannot approve your own entry.')}</div>}
       {t.status === 'rejected' && <div className="alert err"><strong>Rejected by {name(t.rejected_by)}</strong> on {fmtDateTime(t.rejected_at)}: {t.reject_reason}{t.created_by === u.id && ' — edit the entry to send it back for approval.'}</div>}
       {t.status === 'voided' && <div className="alert err"><strong>Voided by {name(t.voided_by)}</strong> on {fmtDateTime(t.voided_at)}: {t.void_reason}</div>}
       {t.moved_to_txn_id && <div className="alert info">Moved into the settlement as <Link href={`/entries/${t.moved_to_txn_id}`}>entry #{t.moved_to_txn_id}</Link>. It is no longer counted as undistributed.</div>}

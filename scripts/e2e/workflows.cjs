@@ -54,7 +54,8 @@ function expectDelta(label, before, after, path, want) {
     const btn = p.locator('form.card button').last();
     await btn.click();
     await p.waitForTimeout(30);
-    const busy = await btn.evaluate((b) => b.getAttribute('data-busy') || (b.disabled ? 'disabled' : null)).catch(() => 'navigated');
+    // short timeout: a fast save has already left the form, and waiting would let the saved-message toast expire
+    const busy = await btn.evaluate((b) => b.getAttribute('data-busy') || (b.disabled ? 'disabled' : null), null, { timeout: 500 }).catch(() => 'navigated');
     await p.waitForURL(/\/entries\/\d+/, { timeout: 20000 });
     const t = await toast(p, 'ok');
     const eid = Number(p.url().match(/entries\/(\d+)/)[1]);
@@ -369,6 +370,37 @@ function expectDelta(label, before, after, path, want) {
     await admin.locator('select[name=status]').selectOption('active'); await admin.locator('form.card button').click(); await toast(admin, 'ok');
     const bal = sql(`SELECT opening_balance FROM accounts WHERE name='Bank ${tag}'`);
     return `client, project #${npid} (default sale split ${shares.join('/')}), bank opening ${bal}, head added; closed project refused: "${err.slice(0, 60)}"; reopened`;
+  });
+
+  await step('Admin entries are approved on save; an admin can approve their own older pending entries', async () => {
+    const b0 = snap();
+    await admin.goto(`${base}/entries/new?type=capital`);
+    await admin.locator('form.card select[name=type]').waitFor();
+    const label = await admin.locator('form.card button').last().innerText();
+    if (!/Save and approve/.test(label)) throw new Error(`admin submit button says "${label}"`);
+    await admin.fill('input[name=particular]', `Admin capital ${Date.now()}`);
+    await sel(admin, 'partner_id', P1); await sel(admin, 'account_id', BANK); await admin.fill('input[name=amount]', '700');
+    await admin.waitForFunction(() => document.querySelector('input[name=request_key]')?.value);
+    await admin.locator('form.card button').last().click();
+    await admin.waitForURL(/\/entries\/\d+/, { timeout: 20000 });
+    const t = await toast(admin, 'ok');
+    const eid = Number(admin.url().match(/entries\/(\d+)/)[1]);
+    const [st, by] = sql(`SELECT status || '|' || (approved_by = created_by)::text FROM transactions WHERE id=${eid}`).split('|');
+    if (st !== 'approved' || by !== 'true') throw new Error(`admin entry is ${st}, approved by creator ${by}`);
+    const audits = Number(sql(`SELECT count(*) FROM audit_log WHERE entity='transaction' AND entity_id='${eid}' AND action='approve'`));
+    const d = expectDelta(BANK, b0, snap(), `accounts|${BANK}`, 700);
+    // a maker's entry is still pending
+    await maker.goto(`${base}/entries/new?type=capital`);
+    const r = await save(maker, async (p) => { await sel(p, 'partner_id', P1); await sel(p, 'account_id', BANK); await p.fill('input[name=amount]', '5'); });
+    const makerSt = sql(`SELECT status FROM transactions WHERE id=${r.eid}`);
+    // stands in for an entry the admin saved before this rule existed: it waits until they approve it from Approvals
+    sql(`UPDATE transactions SET created_by=(SELECT id FROM users WHERE email='admin@ikr.local') WHERE id=${r.eid}`);
+    await admin.goto(`${base}/approvals`);
+    await admin.getByRole('button', { name: /Approve my pending entries/ }).click();
+    const t2 = await toast(admin, 'ok');
+    const st2 = sql(`SELECT status FROM transactions WHERE id=${r.eid}`);
+    if (st2 !== 'approved') throw new Error(`after the button the entry is ${st2}`);
+    return `toast "${t.slice(0, 40)}", audited ${audits}, ${d}; button: "${t2}"; maker entry ${makerSt}`;
   });
 
   await step('Cached pages show fresh figures after saves and approvals', async () => {

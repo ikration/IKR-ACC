@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { MAX_MB } from '@/lib/txn';
 import { requireUser } from '@/lib/auth';
-import { canMake } from '@/lib/perms';
+import { autoApproves, canMake } from '@/lib/perms';
 import { entryLookups } from '@/lib/entrylookups';
 import { todayISO } from '@/lib/format';
 import { Flash, PageHead } from '@/components/ui';
@@ -24,7 +24,7 @@ export default async function NewSharedCost({ searchParams }: { searchParams: Pr
     <>
       <PageHead title="New shared cost" sub="Enter the bill once, tick the projects that use it, and choose how to split it. Each project gets its own share as a pending cost entry." />
       <Flash sp={sp} />
-      <SharedCostForm lk={lk} action={createSharedCostAction} today={todayISO()} maxMb={MAX_MB} />
+      <SharedCostForm lk={lk} action={createSharedCostAction} today={todayISO()} maxMb={MAX_MB} autoApprove={autoApproves(u)} />
     </>
   );
 }

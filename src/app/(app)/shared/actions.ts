@@ -7,6 +7,7 @@ import { PermissionError, ValidationError } from '@/lib/errors';
 import { act, errorMessage, s } from '@/lib/actionkit';
 import { withMsg } from '@/lib/flash';
 import { timed } from '@/lib/reqlog';
+import { autoApproves } from '@/lib/perms';
 import type { EntryState } from '../entries/actions';
 
 const files = (fd: FormData) => fd.getAll('files').filter((f): f is File => typeof f !== 'string' && f.size > 0);
@@ -17,8 +18,10 @@ export async function createSharedCostAction(prev: EntryState, fd: FormData): Pr
 
 async function createImpl(_: EntryState, fd: FormData): Promise<EntryState> {
   let id: number;
+  let admin = false;
   try {
     const u = await requireUserApi();
+    admin = autoApproves(u);
     id = await createSharedCost(u, parseSharedForm(fd), files(fd), s(fd, 'request_key') || null);
     invalidate(TAG.books);
   } catch (e) {
@@ -26,7 +29,7 @@ async function createImpl(_: EntryState, fd: FormData): Promise<EntryState> {
     if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[shared cost save failed]', e);
     return { error: errorMessage(e) };
   }
-  redirect(withMsg(`/shared/${id}`, 'ok', 'Shared cost saved. One PENDING entry was created for each project; a checker must approve them.'));
+  redirect(withMsg(`/shared/${id}`, 'ok', admin ? 'Shared cost saved. One approved entry was created for each project.' : 'Shared cost saved. One PENDING entry was created for each project; a checker must approve them.'));
 }
 
 export async function approveSharedAction(fd: FormData) {

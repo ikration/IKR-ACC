@@ -24,8 +24,8 @@ const TYPES: [string, string][] = [
 const r2 = (n: number) => Math.sign(n) * Math.round(Math.abs(n) * 100 + 1e-9) / 100;
 const fmt = (n: number) => r2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 }: {
-  lk: EntryLookups; initial: EntryValues; action: (s: EntryState, fd: FormData) => Promise<EntryState>; submitLabel: string; today: string; maxMb?: number;
+export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10, autoApprove = false }: {
+  lk: EntryLookups; initial: EntryValues; action: (s: EntryState, fd: FormData) => Promise<EntryState>; submitLabel: string; today: string; maxMb?: number; autoApprove?: boolean;
 }) {
   const [state, formAction, busy] = useActionState(action, undefined);
   useStateToast(state);
@@ -335,7 +335,7 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
       </details>
       <div className="actions">
         <button disabled={busy} data-busy-text={type === 'transfer' ? 'Processing transfer…' : 'Saving…'}>{busy ? 'Saving…' : submitLabel}</button>
-        <span className="muted small">Saved entries are PENDING until a checker approves them.</span>
+        <span className="muted small">{autoApprove ? 'You are an admin: your entries are approved as soon as you save them.' : 'Saved entries are PENDING until a checker approves them.'}</span>
       </div>
     </form>
   );

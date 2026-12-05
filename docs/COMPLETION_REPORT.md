@@ -197,3 +197,14 @@ the database (section 2) is the fix that matters on the live site.
 
 **Tests:** 22 of 22 workflow checks (including bulk approval and cache freshness), the earlier suite 27 of 27, and
 `verify:xoom` passes.
+
+## 8. Update, 5 December: admin entries need no checker
+
+Requested rule: when an admin makes an entry it is final at once; when a maker makes one, a different checker must approve it.
+
+* `autoApproves(u)` in `src/lib/perms.ts` (true for admins). `createEntry`, `updateEntry` and `createSharedCost` call `approveInTx` in the same database transaction as the save, so an admin's entry, edit, shared cost (every project part) and trading entry are saved as approved, or not at all. The audit log records `approve` by the admin with the reason "Auto-approved: entered by an admin".
+* `approveInTx` is the approval step that `approveEntry` already used (status, approver, time, audit, and the move-request link), moved into one function so both paths share it. No ledger formula changed: approved entries count exactly as before.
+* Makers are unchanged: their entries are PENDING, and the approval UPDATE still never matches the checker's own entry. Recurring drafts made by the monthly job stay PENDING.
+* Entries an admin saved before this change stay pending; nothing was changed in the live database. Approvals shows the admin **Approve my pending entries (N)**, which approves only their own pending entries, each audited.
+* Labels follow the rule: the admin's buttons read "Save and approve", and the messages say the entry is approved.
+* Tests: `scripts/e2e/workflows.cjs` 23/23, with a new check: an admin capital entry is approved on save with one audit record and moves ADCB by +700, a maker's entry is still pending, and the button approves an older pending admin entry. `scripts/e2e/trading.cjs` 19/19. Three stale test assumptions were fixed: a 30-second wait after a fast save, a required Head on trading purchases, and a fixed ADCB total.
