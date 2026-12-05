@@ -3,6 +3,7 @@ import { redirect, unstable_rethrow } from 'next/navigation';
 import { PermissionError, ValidationError } from './errors';
 import { withMsg } from './flash';
 import { timed } from './reqlog';
+import { invalidate, TAG } from './cache';
 
 /** The message to show the user for a failed action: never a silent failure, never a blank error page. */
 export function errorMessage(e: unknown): string {
@@ -26,6 +27,7 @@ async function runAct(back: string, fn: () => Promise<string | void>, okMsg: str
   let next: string;
   try {
     const r = await fn();
+    invalidate(TAG.books); // any change can move a balance, a total or a list
     if (typeof r === 'string' && r.startsWith('/')) next = /[?&](ok|err)=/.test(r) ? r : withMsg(r, 'ok', okMsg);
     else next = withMsg(back, 'ok', typeof r === 'string' ? r : okMsg);
   } catch (e) {

@@ -1,4 +1,5 @@
 'use server';
+import { invalidate, TAG } from '@/lib/cache';
 import { redirect, unstable_rethrow } from 'next/navigation';
 import { requireUserApi } from '@/lib/auth';
 import { approveSharedParts, createSharedCost, parseSharedForm } from '@/lib/shared';
@@ -19,6 +20,7 @@ async function createImpl(_: EntryState, fd: FormData): Promise<EntryState> {
   try {
     const u = await requireUserApi();
     id = await createSharedCost(u, parseSharedForm(fd), files(fd), s(fd, 'request_key') || null);
+    invalidate(TAG.books);
   } catch (e) {
     unstable_rethrow(e);
     if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[shared cost save failed]', e);
