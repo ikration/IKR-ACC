@@ -5,7 +5,7 @@ import { audit, diff } from './audit';
 import type { User } from './types';
 import { PermissionError, ValidationError } from './errors';
 export { ValidationError } from './errors';
-import { assert, canApproveTxn, canCheck, canEditTxn, canMake, canSeeCompany, canSeeProject, canVoidTxn } from './perms';
+import { assert, autoApproves, canApproveTxn, canCheck, canEditTxn, canMake, canSeeCompany, canSeeProject, canVoidTxn } from './perms';
 import { r2 } from './format';
 
 export type EntryInput = {
@@ -265,6 +265,8 @@ export async function createEntry(u: User, input: EntryInput, files: File[] = []
     await saveFiles(c, id, files, u.id);
     // e.g. the item lines of a trading entry, saved in the same transaction (an error undoes the whole entry)
     if (after) await after(c, id);
+    // an admin's own entries count at once; entries by makers still wait for a different checker
+    if (autoApproves(u)) await approveInTx(c, u.id, id, 'Auto-approved: entered by an admin');
     return id;
   });
 }
@@ -302,6 +304,7 @@ export async function updateEntry(u: User, id: number, input: EntryInput, files:
     const pick = (o: any) => Object.fromEntries(ROW_COLS.map((k) => [k, o[k]]));
     const d = diff({ ...pick(cur), status: cur.status, shares: oldShares }, { ...pick(row), status: 'pending', shares: shares.map((s) => ({ partner_id: s.partner_id, share_pct: s.share_pct, amount: s.amount })) });
     await audit({ entity: 'transaction', entityId: id, action: 'edit', userId: u.id, oldValues: d.old, newValues: d.new }, c);
+    if (autoApproves(u)) await approveInTx(c, u.id, id, 'Auto-approved: entered by an admin');
   });
 }
 
@@ -350,15 +353,34 @@ export async function approveEntry(u: User, id: number) {
     if (cur.status === 'approved' && cur.approved_by === u.id) return;
     if (cur.status !== 'pending') throw new ValidationError(`This entry is no longer pending: it is already ${cur.status}.`);
     assert(canApproveTxn(u, cur), 'Only a checker can approve pending entries.');
-    if (cur.source_txn_id) {
-      const src = await q1<any>('SELECT * FROM transactions WHERE id=$1 FOR UPDATE', [cur.source_txn_id], c);
-      if (!src || src.status !== 'approved' || src.moved_to_txn_id) throw new ValidationError('The undistributed expense this entry moves is no longer available to move.');
-      await q('UPDATE transactions SET moved_to_txn_id=$1 WHERE id=$2', [id, src.id], c);
-      await audit({ entity: 'transaction', entityId: src.id, action: 'moved', userId: u.id, newValues: { moved_to_txn_id: id, type: cur.type } }, c);
-    }
-    await q(`UPDATE transactions SET status='approved', approved_by=$1, approved_at=now() WHERE id=$2`, [u.id, id], c);
-    await audit({ entity: 'transaction', entityId: id, action: 'approve', userId: u.id, oldValues: { status: 'pending' }, newValues: { status: 'approved' } }, c);
+    await approveInTx(c, u.id, id);
   });
+}
+
+/**
+ * Marks a pending entry approved inside an open transaction, with its audit record. A move request also marks its
+ * undistributed expense as moved. Callers check who may approve: approveEntry() for checkers (never their own
+ * entry), and entries an admin makes, which count at once.
+ */
+export async function approveInTx(c: PoolClient, userId: number, id: number, reason?: string) {
+  const cur = await q1<any>('SELECT id, type, status, source_txn_id FROM transactions WHERE id=$1 FOR UPDATE', [id], c);
+  if (!cur || cur.status !== 'pending') return;
+  if (cur.source_txn_id) {
+    const src = await q1<any>('SELECT * FROM transactions WHERE id=$1 FOR UPDATE', [cur.source_txn_id], c);
+    if (!src || src.status !== 'approved' || src.moved_to_txn_id) throw new ValidationError('The undistributed expense this entry moves is no longer available to move.');
+    await q('UPDATE transactions SET moved_to_txn_id=$1 WHERE id=$2', [id, src.id], c);
+    await audit({ entity: 'transaction', entityId: src.id, action: 'moved', userId, newValues: { moved_to_txn_id: id, type: cur.type } }, c);
+  }
+  await q(`UPDATE transactions SET status='approved', approved_by=$1, approved_at=now() WHERE id=$2`, [userId, id], c);
+  await audit({ entity: 'transaction', entityId: id, action: 'approve', userId, reason: reason ?? null, oldValues: { status: 'pending' }, newValues: { status: 'approved' } }, c);
+}
+
+/** Approves the admin's own entries that were saved as pending before admins' entries were approved at once. */
+export async function approveOwnPendingAsAdmin(u: User): Promise<number> {
+  assert(autoApproves(u), 'Only an admin can do that.');
+  const ids = (await q<{ id: number }>(`SELECT id FROM transactions WHERE created_by=$1 AND status='pending' ORDER BY id`, [u.id])).map((r) => r.id);
+  for (const id of ids) await tx((c) => approveInTx(c, u.id, id, 'Approved by the admin who entered it (admin entries need no checker)'));
+  return ids.length;
 }
 
 export async function rejectEntry(u: User, id: number, reason: string) {

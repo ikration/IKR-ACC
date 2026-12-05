@@ -12,9 +12,9 @@ const fmt = (n: number) => r2(n).toLocaleString('en-US', { minimumFractionDigits
 const fq = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 4 });
 
 /** Trading purchase (goods into stock) or trading sale (goods out of stock), with item lines. */
-export function TradeForm({ kind, lk, items, tradingProjects, headId, action, today, maxMb = 10 }: {
+export function TradeForm({ kind, lk, items, tradingProjects, headId, action, today, maxMb = 10, autoApprove = false }: {
   kind: 'sale' | 'purchase'; lk: EntryLookups; items: ItemOpt[]; tradingProjects: { id: number; name: string; client_id: number | null }[];
-  headId: number | null; action: (s: EntryState, fd: FormData) => Promise<EntryState>; today: string; maxMb?: number;
+  headId: number | null; action: (s: EntryState, fd: FormData) => Promise<EntryState>; today: string; maxMb?: number; autoApprove?: boolean;
 }) {
   const [state, formAction, busy] = useActionState(action, undefined);
   useStateToast(state);
@@ -136,8 +136,8 @@ export function TradeForm({ kind, lk, items, tradingProjects, headId, action, to
       <div className="field"><label htmlFor="comments">Comments</label><textarea id="comments" name="comments" /></div>
       <div className="field"><label htmlFor="files">Attach {sale ? 'invoice' : 'supplier bill'} (PDF or image, max {maxMb} MB each)</label><input id="files" name="files" type="file" multiple accept="application/pdf,image/*" /></div>
       <div className="actions">
-        <button disabled={busy || !items.length} data-busy-text="Saving…">{busy ? 'Saving…' : `Save ${sale ? 'sale' : 'purchase'} as pending`}</button>
-        <span className="muted small">Stock and profit change once a checker approves it.</span>
+        <button disabled={busy || !items.length} data-busy-text="Saving…">{busy ? 'Saving…' : `Save ${sale ? 'sale' : 'purchase'} ${autoApprove ? 'and approve' : 'as pending'}`}</button>
+        <span className="muted small">{autoApprove ? 'You are an admin: stock and profit change as soon as you save.' : 'Stock and profit change once a checker approves it.'}</span>
       </div>
     </form>
   );

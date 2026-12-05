@@ -42,3 +42,6 @@ export function canVoidTxn(u: User, t: TxnLike) {
 
 /** Shows the Add Entry button: makers open the form; an admin without the Maker role is offered to add it. */
 export const canAddEntry = (u: User) => canMake(u) || isAdmin(u);
+
+/** Entries made by an admin are approved when saved; entries by other makers wait for a different checker. */
+export const autoApproves = (u: User) => isAdmin(u);

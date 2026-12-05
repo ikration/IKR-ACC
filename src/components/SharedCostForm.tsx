@@ -9,8 +9,8 @@ const r2 = (n: number) => Math.sign(n) * Math.round(Math.abs(n) * 100 + 1e-9) / 
 const fmt = (n: number) => r2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** One bill (e.g. a cloud server used by 3 projects) split across projects: equally, by % or by fixed amounts. */
-export function SharedCostForm({ lk, action, today, maxMb = 10, initialProjects = [] }: {
-  lk: EntryLookups; action: (s: EntryState, fd: FormData) => Promise<EntryState>; today: string; maxMb?: number; initialProjects?: number[];
+export function SharedCostForm({ lk, action, today, maxMb = 10, initialProjects = [], autoApprove = false }: {
+  lk: EntryLookups; action: (s: EntryState, fd: FormData) => Promise<EntryState>; today: string; maxMb?: number; autoApprove?: boolean; initialProjects?: number[];
 }) {
   const [state, formAction, busy] = useActionState(action, undefined);
   useStateToast(state);
@@ -130,7 +130,7 @@ export function SharedCostForm({ lk, action, today, maxMb = 10, initialProjects 
       <div className="field"><label htmlFor="files">Attach the bill (PDF or image, max {maxMb} MB each)</label><input id="files" name="files" type="file" multiple accept="application/pdf,image/*" /></div>
       <div className="actions">
         <button disabled={busy || !parts} data-busy-text="Saving…">{busy ? 'Saving…' : 'Save shared cost'}</button>
-        <span className="muted small">Saved as PENDING entries until a checker approves them.</span>
+        <span className="muted small">{autoApprove ? 'You are an admin: the entries are approved as soon as you save.' : 'Saved as PENDING entries until a checker approves them.'}</span>
       </div>
     </form>
   );

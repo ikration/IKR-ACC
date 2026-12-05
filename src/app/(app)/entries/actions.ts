@@ -3,14 +3,14 @@ import { invalidate, TAG } from '@/lib/cache';
 import { redirect, unstable_rethrow } from 'next/navigation';
 import { refresh } from 'next/cache';
 import { requireUserApi } from '@/lib/auth';
-import { approveEntry, createEntry, deleteEntry, moveUndistributed, parseEntryForm, rejectEntry, updateEntry, voidEntry } from '@/lib/txn';
+import { approveEntry, approveOwnPendingAsAdmin, createEntry, deleteEntry, moveUndistributed, parseEntryForm, rejectEntry, updateEntry, voidEntry } from '@/lib/txn';
 import { PermissionError, ValidationError } from '@/lib/errors';
 import { act, errorMessage, n, s } from '@/lib/actionkit';
 import { withMsg } from '@/lib/flash';
 import { q, q1 } from '@/lib/db';
 import { audit } from '@/lib/audit';
 import { timed } from '@/lib/reqlog';
-import { canSeeCompany } from '@/lib/perms';
+import { autoApproves, canSeeCompany } from '@/lib/perms';
 
 export type EntryState = { error?: string } | undefined;
 
@@ -22,8 +22,10 @@ export async function createEntryAction(prev: EntryState, fd: FormData): Promise
 
 async function createEntryImpl(_: EntryState, fd: FormData): Promise<EntryState> {
   let id: number;
+  let admin = false;
   try {
     const u = await requireUserApi();
+    admin = autoApproves(u);
     id = await createEntry(u, parseEntryForm(fd), files(fd), {}, s(fd, 'request_key') || null);
     invalidate(TAG.books);
   } catch (e) {
@@ -31,7 +33,7 @@ async function createEntryImpl(_: EntryState, fd: FormData): Promise<EntryState>
     if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[entry save failed]', e);
     return { error: errorMessage(e) };
   }
-  redirect(withMsg(`/entries/${id}`, 'ok', 'Entry saved as PENDING. A checker must approve it before it counts.'));
+  redirect(withMsg(`/entries/${id}`, 'ok', admin ? 'Entry saved and approved. It counts in the balances now.' : 'Entry saved as PENDING. A checker must approve it before it counts.'));
 }
 
 export async function updateEntryAction(id: number, prev: EntryState, fd: FormData): Promise<EntryState> {
@@ -39,8 +41,10 @@ export async function updateEntryAction(id: number, prev: EntryState, fd: FormDa
 }
 
 async function updateEntryImpl(id: number, _: EntryState, fd: FormData): Promise<EntryState> {
+  let admin = false;
   try {
     const u = await requireUserApi();
+    admin = autoApproves(u);
     await updateEntry(u, id, parseEntryForm(fd), files(fd));
     invalidate(TAG.books);
   } catch (e) {
@@ -48,7 +52,7 @@ async function updateEntryImpl(id: number, _: EntryState, fd: FormData): Promise
     if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[entry save failed]', e);
     return { error: errorMessage(e) };
   }
-  redirect(withMsg(`/entries/${id}`, 'ok', 'Changes saved. The entry is pending approval again.'));
+  redirect(withMsg(`/entries/${id}`, 'ok', admin ? 'Changes saved and approved.' : 'Changes saved. The entry is pending approval again.'));
 }
 
 export async function deleteEntryAction(fd: FormData) {
@@ -130,8 +134,11 @@ export async function voidAction(fd: FormData) {
 export async function moveAction(fd: FormData) {
   const id = Number(fd.get('id'));
   return act(`/entries/${id}`, async () => {
-    const nid = await moveUndistributed(await requireUserApi(), id, s(fd, 'to') as any, n(fd, 'head_id'));
-    return withMsg(`/entries/${nid}`, 'ok', 'Move request created as a PENDING entry. It joins the settlement once a checker approves it.');
+    const u = await requireUserApi();
+    const nid = await moveUndistributed(u, id, s(fd, 'to') as any, n(fd, 'head_id'));
+    return withMsg(`/entries/${nid}`, 'ok', autoApproves(u)
+      ? 'Move saved and approved. It counts in the settlement now.'
+      : 'Move request created as a PENDING entry. It joins the settlement once a checker approves it.');
   });
 }
 
@@ -147,4 +154,12 @@ export async function reconcileAction(fd: FormData) {
     await q('UPDATE transactions SET reconciled=$2, reconciled_at=CASE WHEN $2 THEN now() END, reconciled_by=CASE WHEN $2 THEN $3::int END WHERE id=$1', [id, on, u.id]);
     await audit({ entity: 'transaction', entityId: id, action: on ? 'reconciled' : 'unreconciled', userId: u.id, oldValues: { reconciled: t.reconciled }, newValues: { reconciled: on } });
   }, 'Reconciliation updated.');
+}
+
+/** Admin only: approves the admin's own entries that were saved as pending before admin entries were approved at once. */
+export async function approveMyPendingAction() {
+  return act('/approvals', async () => {
+    const n = await approveOwnPendingAsAdmin(await requireUserApi());
+    return n ? `${n} entr${n === 1 ? 'y' : 'ies'} approved.` : 'You have no pending entries.';
+  });
 }
