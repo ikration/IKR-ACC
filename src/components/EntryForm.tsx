@@ -54,6 +54,13 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
     return m;
   });
   const [sharesTouched, setSharesTouched] = useState(!!initial.shares?.length);
+  // Equal split (the default) or Custom %: the % boxes show only for Custom. A form that starts with an unequal
+  // split (an existing entry, or a project whose default split is not equal) starts on Custom with those numbers.
+  const isEqual = (m: Record<number, string>) => {
+    const v = lk.partners.map((p) => Number(m[p.id]) || 0);
+    return v.every((x) => Math.abs(x - v[0]) < 0.01);
+  };
+  const [splitMode, setSplitMode] = useState<'equal' | 'custom'>(() => (Object.keys(shares).length && !isEqual(shares) ? 'custom' : 'equal'));
 
   const needsProject = ['sale', 'receipt', 'purchase', 'expense', 'undistributed'].includes(type);
   const isCost = ['purchase', 'expense', 'undistributed'].includes(type);
@@ -68,11 +75,11 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
     setProjectId(pid);
     const p = lk.projects.find((x) => String(x.id) === pid);
     if (p?.client_id) setClientId(String(p.client_id));
-    if (!sharesTouched) setShares(defaultShares(pid, type));
+    if (!sharesTouched) { const d = defaultShares(pid, type); setShares(d); setSplitMode(Object.keys(d).length && !isEqual(d) ? 'custom' : 'equal'); }
   };
   const onType = (t: string) => {
     setType(t);
-    if (!sharesTouched && projectId) setShares(defaultShares(projectId, t));
+    if (!sharesTouched && projectId) { const d = defaultShares(projectId, t); setShares(d); setSplitMode(Object.keys(d).length && !isEqual(d) ? 'custom' : 'equal'); }
   };
   const onCurrency = (c: string) => {
     setCurrency(c);
@@ -82,6 +89,16 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
     if (currency === 'AED') return Number(amount) || 0;
     return r2((Number(foreign) || 0) * (Number(rate) || 0));
   }, [currency, amount, foreign, rate]);
+  const equalShares = useMemo(() => {
+    const n = lk.partners.length || 1;
+    const each = Math.floor(1000000 / n) / 10000;
+    return Object.fromEntries(lk.partners.map((p, k) => [p.id, String(k === n - 1 ? Math.round((100 - each * (n - 1)) * 10000) / 10000 : each)]));
+  }, [lk.partners]);
+  const onSplitMode = (m: 'equal' | 'custom') => {
+    setSplitMode(m);
+    // Custom starts from the project's default split, or 50/50 when that is empty
+    if (m === 'custom' && !Object.values(shares).some((v) => Number(v))) setShares(equalShares);
+  };
   const splitTotal = lk.partners.reduce((s, p) => s + (Number(shares[p.id]) || 0), 0);
 
   const heads = lk.heads.filter((h) => h.active !== false && (type === 'sale' ? h.category === 'sale' : h.category === 'cost'));
@@ -256,17 +273,30 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
       {hasSplit && (
         <fieldset className="card" style={{ background: '#fafafa' }}>
           <legend><strong>{type === 'sale' ? 'Sales split (earnings)' : 'Cost split'}</strong></legend>
-          <div className="row">
-            {lk.partners.map((p) => (
-              <div className="field" key={p.id}>
-                <label htmlFor={`share_${p.id}`}>{p.name} %</label>
-                <input id={`share_${p.id}`} name={`share_${p.id}`} inputMode="decimal" value={shares[p.id] ?? ''}
-                  onChange={(e) => { setSharesTouched(true); setShares({ ...shares, [p.id]: e.target.value }); }} />
-                <div className="hint">= AED {fmt((aed * (Number(shares[p.id]) || 0)) / 100)}</div>
-              </div>
-            ))}
+          <div className="inline-form" role="radiogroup" aria-label="How to split between partners" style={{ marginBottom: '.7rem' }}>
+            <label className="check choice"><input type="radio" name="split_mode" value="equal" checked={splitMode === 'equal'} onChange={() => onSplitMode('equal')} /> Equal</label>
+            <label className="check choice"><input type="radio" name="split_mode" value="custom" checked={splitMode === 'custom'} onChange={() => onSplitMode('custom')} /> Custom %</label>
           </div>
-          <div className={Math.abs(splitTotal - 100) > 0.0001 ? 'alert err small' : 'hint'}>Total {splitTotal}% {Math.abs(splitTotal - 100) > 0.0001 ? '— must be 100%' : ''}</div>
+          {splitMode === 'equal' ? (
+            <>
+              {lk.partners.map((p) => <input key={p.id} type="hidden" name={`share_${p.id}`} value={equalShares[p.id]} />)}
+              <div className="hint">{lk.partners.map((p) => `${p.name} ${Number(equalShares[p.id])}% = AED ${fmt((aed * Number(equalShares[p.id])) / 100)}`).join(' · ')}</div>
+            </>
+          ) : (
+            <>
+              <div className="row">
+                {lk.partners.map((p) => (
+                  <div className="field" key={p.id}>
+                    <label htmlFor={`share_${p.id}`}>{p.name} %</label>
+                    <input id={`share_${p.id}`} name={`share_${p.id}`} inputMode="decimal" value={shares[p.id] ?? ''} required
+                      onChange={(e) => { setSharesTouched(true); setShares({ ...shares, [p.id]: e.target.value }); }} />
+                    <div className="hint">= AED {fmt((aed * (Number(shares[p.id]) || 0)) / 100)}</div>
+                  </div>
+                ))}
+              </div>
+              <div className={Math.abs(splitTotal - 100) > 0.0001 ? 'alert err small' : 'hint'}>Total {splitTotal}% {Math.abs(splitTotal - 100) > 0.0001 ? '— must be 100%' : ''}</div>
+            </>
+          )}
         </fieldset>
       )}
 
