@@ -5,7 +5,9 @@ import { Suspense } from 'react';
 import { q1 } from '@/lib/db';
 import { partnerSettlement, projectTotals } from '@/lib/ledger';
 import { masterData, pageTxns } from '@/lib/queries';
-import { canMake, canSeeProject, isAdmin } from '@/lib/perms';
+import { canAddEntry, canSeeProject, isAdmin } from '@/lib/perms';
+import { AddEntryMenu } from '@/components/AddEntryMenu';
+import { ENTRY_TYPES } from '@/lib/entrytypes';
 import type { User } from '@/lib/types';
 import { int } from '@/components/Filters';
 import { Flash, Money, PageHead, Pager, SkeletonCards, SkeletonTable, Stat, TxnTable } from '@/components/ui';
@@ -13,8 +15,9 @@ import { CashFlow, SettlementTable } from '@/components/Settlement';
 import { saveProjectAction } from '../../admin/actions';
 
 const TABS: [string, string, string | null][] = [
-  ['overview', 'Overview & settlement', null], ['sales', 'Sales', 'sale'], ['receipts', 'Receipts', 'receipt'], ['purchase', 'Purchase Cost', 'purchase'],
+  ['overview', 'Overview', null], ['sales', 'Sales', 'sale'], ['receipts', 'Receipts', 'receipt'], ['purchase', 'Purchase Cost', 'purchase'],
   ['expenses', 'Expenses', 'expense'], ['undistributed', 'Undistributed Exp', 'undistributed'], ['withdrawals', 'Withdrawals', 'withdrawal'], ['capital', 'Capital Invested', 'capital'],
+  ['settlement', 'Partner Settlement', null],
 ];
 const COLS: Record<string, string[]> = {
   sale: ['client', 'head', 'shares'], receipt: ['client', 'account', 'comments'], purchase: ['paidby', 'method', 'head', 'currency', 'shares'],
@@ -43,8 +46,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const typ = TABS.find((t) => t[0] === tab)?.[2];
   return (
     <>
-      <PageHead title={project.name} sub={<>{project.client ?? 'No client'} · {project.code} · <span className={`badge ${project.status === 'active' ? 'b-approved' : 'b-muted'}`}>{project.status}</span> · default split {partners.map((p) => `${p.short_name} ${Number(p.sales_pct ?? 0)}%/${Number(p.cost_pct ?? 0)}%`).join(', ')} (sales/cost)</>}>
-        {canMake(u) && <Link className="btn" href={`/entries/new?project=${pid}${typ ? `&type=${typ}` : ''}`}>+ New entry</Link>}
+      <PageHead title={project.name} sub={<>{project.client ?? 'No client'} · {project.code} · <span className="badge b-muted">{project.segment === 'trading' ? 'Trading' : 'Service'}</span> · <span className={`badge ${project.status === 'active' ? 'b-approved' : 'b-muted'}`}>{project.status}</span> · default split {partners.map((p) => `${p.short_name} ${Number(p.sales_pct ?? 0)}%/${Number(p.cost_pct ?? 0)}%`).join(', ')} (sales/cost)</>}>
+        {canAddEntry(u) && project.status === 'active' && (typ
+          ? <Link className="btn addbtn" href={`/entries/new?project=${pid}&type=${typ}`}>+ Add {ENTRY_TYPES.find((t) => t[0] === typ)?.[1]}</Link>
+          : <AddEntryMenu query={`project=${pid}`} types={['sale', 'receipt', 'purchase', 'expense', 'undistributed', 'withdrawal', 'capital']} />)}
         <Link className="btn secondary" href={`/reports/project-pl?project=${pid}`}>P&amp;L report</Link>
       </PageHead>
       <Flash sp={sp} />
@@ -56,6 +61,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       {/* each tab loads its own data only when it is opened, with skeletons meanwhile */}
       <Suspense key={`${tab}:${sp.page ?? ''}`} fallback={tab === 'overview' ? <><SkeletonCards n={4} /><SkeletonTable rows={3} cols={8} /></> : <SkeletonTable rows={10} cols={8} />}>
         {tab === 'overview' && <Overview u={u} pid={pid} />}
+        {tab === 'settlement' && <Settlement u={u} pid={pid} />}
         {typ && <TabTable u={u} pid={pid} typ={typ} partners={partners} sp={sp} />}
         {tab === 'settings' && isAdmin(u) && <Settings project={project} partners={partners} clients={md.clients} />}
       </Suspense>
@@ -74,6 +80,18 @@ async function TabTable({ u, pid, typ, partners, sp }: { u: User; pid: number; t
   );
 }
 
+async function Settlement({ u, pid }: { u: User; pid: number }) {
+  const [[tot], { rows }] = await Promise.all([projectTotals(u, { projectId: pid }), partnerSettlement(u, { projectId: pid })]);
+  return (
+    <>
+      <p className="muted small">Sales are split by each sale&apos;s own percentages; Purchase Cost and Expenses by the project cost split. Costs a partner paid personally are credited to that partner. Undistributed expenses stay out until they are moved.</p>
+      <SettlementTable rows={rows} />
+      <h2>Cash flow</h2>
+      <div style={{ maxWidth: 640 }}><CashFlow t={tot} rows={rows} /></div>
+    </>
+  );
+}
+
 async function Overview({ u, pid }: { u: User; pid: number }) {
   const [[tot], { rows }] = await Promise.all([projectTotals(u, { projectId: pid }), partnerSettlement(u, { projectId: pid })]);
   return (
@@ -81,7 +99,7 @@ async function Overview({ u, pid }: { u: User; pid: number }) {
       <div className="grid g4">
         <Stat label="Sales" value={<Money v={tot.sales} />} />
         <Stat label="Received" value={<Money v={tot.received} />}><div className="muted small">Outstanding {<Money v={tot.outstanding} />}</div></Stat>
-        <Stat label="Purchase + Expenses" value={<Money v={tot.costs} />}><div className="muted small">Purchase <Money v={tot.purchase} /> · Expenses <Money v={tot.expense} /></div></Stat>
+        <Stat label="Purchase + Expenses" value={<Money v={tot.costs} />}><div className="muted small">Purchase <Money v={tot.purchase} /> · Expenses <Money v={tot.expense} />{tot.shared_costs > 0 && <> · incl. <Link href="/shared">shared costs</Link> <Money v={tot.shared_costs} /></>}</div></Stat>
         <Stat label="Net profit" value={<Money v={tot.net_profit} />} />
       </div>
       {tot.pending > 0 && <div className="alert warn">{tot.pending} pending entr{tot.pending === 1 ? 'y is' : 'ies are'} not counted yet.</div>}
@@ -101,6 +119,7 @@ function Settings({ project, partners, clients }: { project: any; partners: any[
         <div className="field"><label>Project name</label><input name="name" defaultValue={project.name} required /></div>
         <div className="field"><label>Code</label><input name="code" defaultValue={project.code} /></div>
         <div className="field"><label>Client</label><select name="client_id" defaultValue={project.client_id ?? ''}><option value="">— none —</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+<div className="field"><label>Segment</label><select name="segment" defaultValue={project.segment}><option value="service">Service (client project)</option><option value="trading">Trading (goods)</option></select></div>
         <div className="field"><label>Status</label><select name="status" defaultValue={project.status}><option value="active">Active</option><option value="closed">Closed</option></select></div>
       </div>
       <h3>Default splits (used to pre-fill new entries; each line can still be changed)</h3>

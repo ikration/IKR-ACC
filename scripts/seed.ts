@@ -47,9 +47,9 @@ async function main() {
     await q(`INSERT INTO accounts(name, kind, opening_balance, opening_date, aliases)
              VALUES ('Cash','cash',0,'2024-01-01','{cash,petty cash}') ON CONFLICT (name) DO NOTHING`, [], c);
 
-    for (const h of ['Sale', 'Service']) await q(`INSERT INTO heads(name,category) VALUES ($1,'sale') ON CONFLICT DO NOTHING`, [h], c);
+    for (const h of ['Sale', 'Service', 'Goods Sale']) await q(`INSERT INTO heads(name,category) VALUES ($1,'sale') ON CONFLICT DO NOTHING`, [h], c);
     for (const h of ['Purchase Cloud for Customer', 'Web Services', 'Backend Services', 'Mail Service Charges', 'Platform Registration Fees',
-      'Software Subscription', 'Social Media Exp', 'Domain & Hosting', 'Bank Charges', 'Office & Admin', 'Travel', 'Miscellaneous']) {
+      'Software Subscription', 'Goods Purchase (Trading)', 'Social Media Exp', 'Domain & Hosting', 'Bank Charges', 'Office & Admin', 'Travel', 'Miscellaneous']) {
       await q(`INSERT INTO heads(name,category) VALUES ($1,'cost') ON CONFLICT DO NOTHING`, [h], c);
     }
 

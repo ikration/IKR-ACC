@@ -7,6 +7,9 @@ import { canSeeCompany } from '@/lib/perms';
 import { settlementByProject } from '@/lib/partners';
 import { listTxns } from '@/lib/queries';
 import { Money, PageHead, Stat, TxnTable } from '@/components/ui';
+import { canAddEntry } from '@/lib/perms';
+import { AddEntryMenu } from '@/components/AddEntryMenu';
+
 import { date } from '@/components/Filters';
 
 export default async function PartnerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -27,6 +30,7 @@ export default async function PartnerPage({ params, searchParams }: { params: Pr
     <>
       <PageHead title={`${partner.name} — statement`} sub="Across all projects. Only approved entries count.">
         <Link className="btn secondary" href={`/reports/partner-settlement?partner=${partner.id}`}>Export…</Link>
+        {canAddEntry(u) && <AddEntryMenu query={`partner=${partner.id}&paid_by=partner`} types={['purchase', 'expense', 'undistributed', 'withdrawal', 'capital']} />}
       </PageHead>
       <FilterForm>
         <div className="field"><label>From</label><input type="date" name="from" defaultValue={sp.from} /></div>

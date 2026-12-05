@@ -39,3 +39,6 @@ export function canApproveTxn(u: User, t: TxnLike) {
 export function canVoidTxn(u: User, t: TxnLike) {
   return isAdmin(u) && t.status === 'approved' && scopeOk(u, t);
 }
+
+/** Shows the Add Entry button: makers open the form; an admin without the Maker role is offered to add it. */
+export const canAddEntry = (u: User) => canMake(u) || isAdmin(u);

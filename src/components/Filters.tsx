@@ -2,8 +2,8 @@ import { TYPE_LABELS } from '@/lib/format';
 import { FilterForm } from './FilterForm';
 
 type Opt = { id: number; name: string };
-export function FilterBar({ sp, show, projects, clients, heads, partners, action, children }: {
-  sp: Record<string, string>; show: string[]; projects?: Opt[]; clients?: Opt[]; heads?: Opt[]; partners?: Opt[]; action?: string; children?: React.ReactNode;
+export function FilterBar({ sp, show, projects, clients, heads, partners, accounts, action, children }: {
+  sp: Record<string, string>; show: string[]; projects?: Opt[]; clients?: Opt[]; heads?: Opt[]; partners?: Opt[]; accounts?: Opt[]; action?: string; children?: React.ReactNode;
 }) {
   const has = (k: string) => show.includes(k);
   return (
@@ -15,6 +15,7 @@ export function FilterBar({ sp, show, projects, clients, heads, partners, action
       {has('client') && clients && <div className="field"><label>Client</label><select name="client" defaultValue={sp.client || ''}><option value="">All</option>{clients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
       {has('head') && heads && <div className="field"><label>Head</label><select name="head" defaultValue={sp.head || ''}><option value="">All</option>{heads.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
       {has('partner') && partners && <div className="field"><label>Partner</label><select name="partner" defaultValue={sp.partner || ''}><option value="">All</option>{partners.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
+      {has('account') && accounts && <div className="field"><label>Account</label><select name="account" defaultValue={sp.account || ''}><option value="">All</option>{accounts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
       {has('status') && <div className="field"><label>Status</label><select name="status" defaultValue={sp.status || ''}>
         <option value="">{has('entrystatus') ? 'All except voided' : 'Approved only'}</option>
         {has('entrystatus') ? ['pending', 'approved', 'rejected', 'voided'].map((s) => <option key={s} value={s}>{s}</option>)

@@ -1,5 +1,7 @@
 import Link from 'next/link';
 import { fmtAmt, fmtDate, TYPE_LABELS } from '@/lib/format';
+import { canApproveTxn, canEditTxn, canVoidTxn } from '@/lib/perms';
+import type { User } from '@/lib/types';
 
 export function Money({ v, strong }: { v: number | null | undefined; strong?: boolean }) {
   const n = Number(v ?? 0);
@@ -134,12 +136,27 @@ function SortLink({ s, k, children }: { s: { sp: Record<string, string>; base: s
 }
 
 /** Generic transaction table. `cols` picks the workbook-style columns for a tab. */
-export function TxnTable({ rows, cols, partners, showProject, empty = 'No entries.', totals, sort }: {
+function RowActions({ u, r }: { u: User; r: TxnRow }) {
+  const t = { status: r.status, created_by: (r as any).created_by, project_id: (r as any).project_id ?? null };
+  return (
+    <>
+      <Link prefetch={false} href={`/entries/${r.id}`}>View</Link>
+      {canEditTxn(u, t) && <Link prefetch={false} href={`/entries/${r.id}/edit`}>Edit</Link>}
+      {canEditTxn(u, t) && <Link prefetch={false} href={`/entries/${r.id}#delete`}>Delete</Link>}
+      {canApproveTxn(u, t) && <Link prefetch={false} href={`/approvals`}>Review</Link>}
+      {canVoidTxn(u, t) && <Link prefetch={false} href={`/entries/${r.id}#void`}>Void</Link>}
+    </>
+  );
+}
+
+export function TxnTable({ rows, cols, partners, showProject, empty = 'No entries.', totals, sort, user }: {
   rows: TxnRow[]; cols: string[]; partners?: { id: number; short_name: string }[]; showProject?: boolean; empty?: string;
   /** totals over all pages, from the database; without it the rows shown are summed */
   totals?: { approved: number; shares: Record<number, number> };
   /** sortable headers (server-side sort through the URL) */
   sort?: { sp: Record<string, string>; base: string; by: string; dir: 'asc' | 'desc' };
+  /** shows an Actions column with what this user may do on each row (view, edit/delete, review, void) */
+  user?: User;
 }) {
   if (!rows.length) return <div className="card muted">{empty}</div>;
   const has = (c: string) => cols.includes(c);
@@ -166,6 +183,7 @@ export function TxnTable({ rows, cols, partners, showProject, empty = 'No entrie
             {has('shares') && partners?.map((p) => <th key={p.id} className="num">{p.short_name}</th>)}
             {has('comments') && <th className="wrap">Comments</th>}
             <th>Status</th>
+            {user && <th>Actions</th>}
           </tr>
         </thead>
         <tbody>
@@ -193,6 +211,7 @@ export function TxnTable({ rows, cols, partners, showProject, empty = 'No entrie
               })}
               {has('comments') && <td className="wrap">{r.comments}</td>}
               <td className="nostrike"><Status s={r.status} /></td>
+              {user && <td className="nostrike rowacts"><RowActions u={user} r={r} /></td>}
             </tr>
           ))}
         </tbody>
@@ -203,6 +222,7 @@ export function TxnTable({ rows, cols, partners, showProject, empty = 'No entrie
             {has('shares') && partners?.map((p) => <td key={p.id} className="num"><Money v={shareTotals.get(p.id) || 0} /></td>)}
             {has('comments') && <td />}
             <td />
+            {user && <td />}
           </tr>
         </tfoot>
       </table>

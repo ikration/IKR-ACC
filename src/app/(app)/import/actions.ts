@@ -21,7 +21,7 @@ export async function uploadWorkbookAction(fd: FormData) {
     if (!/\.xlsx$/i.test(f.name)) throw new ValidationError('Only .xlsx workbooks can be imported (open .xls files in Excel and save as .xlsx).');
     if (f.size > 15 * 1024 * 1024) throw new ValidationError('The file is larger than 15 MB.');
     const projectId = n(fd, 'project_id');
-    if (!projectId) throw new ValidationError('Choose the project to import into (create it first under Clients & projects if needed).');
+    if (!projectId) throw new ValidationError('Choose the project to import into (create it first on the Projects page if needed).');
     const partners = await q<any>('SELECT name, short_name, aliases FROM partners');
     let parsed: Parsed;
     try {

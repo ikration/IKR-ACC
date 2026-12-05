@@ -32,7 +32,7 @@ export const TXN_SELECT = txnSelect('transactions');
 
 export type ListFilters = {
   type?: string; status?: string; projectId?: number; from?: string; to?: string; partnerId?: number; headId?: number;
-  clientId?: number; createdBy?: number; text?: string; limit?: number;
+  clientId?: number; accountId?: number; createdBy?: number; text?: string; limit?: number;
   /** server-side sort: date (default), amount or serial number, ascending or descending */
   sort?: 'date' | 'amount' | 'serial'; dir?: 'asc' | 'desc';
 };
@@ -65,6 +65,7 @@ function listWhere(u: User, f: ListFilters, params: unknown[]): string {
   if (f.partnerId) add('t.partner_id = ?', f.partnerId);
   if (f.headId) add('t.head_id = ?', f.headId);
   if (f.clientId) add('(t.client_id = ? OR (t.client_id IS NULL AND t.project_id IN (SELECT id FROM projects WHERE client_id = ?)))', f.clientId);
+  if (f.accountId) add('(t.account_id = ? OR t.to_account_id = ?)', f.accountId);
   if (f.createdBy) add('t.created_by = ?', f.createdBy);
   if (f.text) {
     // one box searches the particular, comments, method, customer, project, partner, account, head, type,
@@ -138,7 +139,7 @@ export async function pageTxns(u: User, f: ListFilters, page = 1, opts: { shares
 /** All master data in one cached read; refreshed when an admin changes it (see lib/cache). */
 export const masterData = cached(async () => {
   const [projects, clients, heads, partners, accounts, shares] = await Promise.all([
-    q<any>(`SELECT p.id, p.code, p.name, p.client_id, p.status FROM projects p ORDER BY p.status, p.name`),
+    q<any>(`SELECT p.id, p.code, p.name, p.client_id, p.status, p.segment FROM projects p ORDER BY p.status, p.name`),
     q<any>('SELECT id, name, active FROM clients ORDER BY name'),
     q<any>('SELECT id, name, category, active FROM heads ORDER BY category, name'),
     q<any>('SELECT id, name, short_name, active, sort_order FROM partners ORDER BY sort_order, id'),

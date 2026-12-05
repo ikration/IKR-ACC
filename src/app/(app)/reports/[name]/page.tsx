@@ -17,6 +17,9 @@ const cell = (v: any, c: Col) => {
   return String(v);
 };
 
+/** rows drawn on screen per table; exports always contain every row */
+const SHOW = 300;
+
 export default async function ReportPage({ params, searchParams }: { params: Promise<{ name: string }>; searchParams: Promise<Record<string, string>> }) {
   const u = await requireUser();
   const { name } = await params;
@@ -51,7 +54,8 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
           <div className="tablewrap"><table>
             <thead><tr>{t.columns.map((c) => <th key={c.key} className={c.kind === 'num' || c.kind === 'pct' ? 'num' : ''}>{c.label}</th>)}</tr></thead>
             <tbody>
-              {t.rows.map((r, j) => <tr key={j}>{t.columns.map((c) => <td key={c.key} className={c.kind === 'num' || c.kind === 'pct' ? 'num' : c.key === 'particular' ? 'wrap' : ''}>{cell(r[c.key], c)}</td>)}</tr>)}
+              {t.rows.slice(0, SHOW).map((r, j) => <tr key={j}>{t.columns.map((c) => <td key={c.key} className={c.kind === 'num' || c.kind === 'pct' ? 'num' : c.key === 'particular' ? 'wrap' : ''}>{cell(r[c.key], c)}</td>)}</tr>)}
+              {t.rows.length > SHOW && <tr><td colSpan={t.columns.length} className="muted">Showing the first {SHOW} of {t.rows.length} rows. Export to Excel or PDF for all of them; the totals below cover every row.</td></tr>}
               {!t.rows.length && <tr><td colSpan={t.columns.length} className="muted">No entries for these filters.</td></tr>}
             </tbody>
             {t.totals && <tfoot><tr>{t.columns.map((c) => <td key={c.key} className={c.kind === 'num' || c.kind === 'pct' ? 'num' : ''}>{cell(t.totals![c.key], c)}</td>)}</tr></tfoot>}

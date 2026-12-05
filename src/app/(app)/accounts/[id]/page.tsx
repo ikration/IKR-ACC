@@ -7,6 +7,9 @@ import { accountLedgerPage } from '@/lib/ledger';
 import { canSeeCompany } from '@/lib/perms';
 import { fmtAmt, fmtDate, TYPE_LABELS } from '@/lib/format';
 import { Flash, Money, PageHead, Pager } from '@/components/ui';
+import { canAddEntry } from '@/lib/perms';
+import { AddEntryMenu } from '@/components/AddEntryMenu';
+
 import { date, int } from '@/components/Filters';
 import { reconcileAction } from '../../entries/actions';
 import { deleteBatchAction, manualMatchAction, uploadStatementAction } from '../actions';
@@ -19,7 +22,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const sp = await searchParams;
   const aid = Number(id);
   const tabIsLedger = sp.tab !== 'statement';
-  const led = await accountLedgerPage(aid, { from: date(sp.from), to: date(sp.to), unreconciled: !!sp.unrec, page: tabIsLedger ? int(sp.page) ?? 1 : 1 });
+  const led = await accountLedgerPage(aid, { from: date(sp.from), to: date(sp.to), unreconciled: !!sp.unrec, page: tabIsLedger ? int(sp.page) ?? Number.MAX_SAFE_INTEGER : 1 }); // opens on the latest movements
   if (!led) notFound();
   const tab = sp.tab === 'statement' ? 'statement' : 'ledger';
   const canRec = u.roles.some((r) => r !== 'viewer');
@@ -29,6 +32,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
     <>
       <PageHead title={`${led.account.name} ${led.account.kind === 'cash' ? 'cash book' : 'bank book'}`} sub={`Opening balance ${fmtAmt(led.account.opening_balance)} on ${fmtDate(led.account.opening_date)}`}>
         <Link className="btn secondary" href={`/reports/${led.account.kind === 'cash' ? 'cash-book' : 'bank-book'}?account=${aid}${sp.from ? `&from=${sp.from}` : ''}${sp.to ? `&to=${sp.to}` : ''}`}>Export…</Link>
+        {canAddEntry(u) && <AddEntryMenu query={`account=${aid}&paid_by=company`} types={['receipt', 'purchase', 'expense', 'withdrawal', 'capital', 'transfer']} />}
       </PageHead>
       <Flash sp={sp} />
       <nav className="tabs">

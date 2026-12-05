@@ -97,10 +97,21 @@ export async function normalise(i: EntryInput, db: Db = pool) {
   }
   if (!(out.amount > 0)) e('Amount must be more than zero.');
 
+  // everything the checks below need, read in ONE round trip to the database
+  const L = (await q1<any>(
+    `SELECT (SELECT row_to_json(p) FROM projects p WHERE p.id = $1) AS project,
+            (SELECT row_to_json(h) FROM heads h WHERE h.id = $2) AS head,
+            EXISTS (SELECT 1 FROM partners WHERE id = $3) AS partner_ok,
+            EXISTS (SELECT 1 FROM accounts WHERE id = $4) AS account_ok,
+            EXISTS (SELECT 1 FROM accounts WHERE id = $5) AS to_account_ok,
+            (SELECT json_agg(json_build_object('partner_id', partner_id, 'sales_pct', sales_pct, 'cost_pct', cost_pct))
+               FROM project_partner_shares WHERE project_id = $1) AS defs`,
+    [t !== 'transfer' ? i.project_id ?? null : null, i.head_id ?? null, i.partner_id ?? null, i.account_id ?? null, i.to_account_id ?? null], db))!;
+
   // project
   let project: any = null;
   if (t !== 'transfer' && i.project_id) {
-    project = await q1('SELECT * FROM projects WHERE id=$1', [i.project_id], db);
+    project = L.project;
     if (!project) e('Unknown project.');
     out.project_id = project.id;
   }
@@ -115,7 +126,7 @@ export async function normalise(i: EntryInput, db: Db = pool) {
   // head
   if (t === 'sale' || t === 'purchase' || t === 'expense' || t === 'undistributed') {
     if (i.head_id) {
-      const h = await q1('SELECT * FROM heads WHERE id=$1', [i.head_id], db);
+      const h = L.head;
       if (!h) e('Unknown head.');
       if (t === 'sale' && h.category !== 'sale') e('Choose a sales head (Sale / Service).');
       if (t !== 'sale' && h.category !== 'cost') e('Choose a cost head.');
@@ -155,27 +166,24 @@ export async function normalise(i: EntryInput, db: Db = pool) {
     out.account_id = i.account_id;
     out.to_account_id = i.to_account_id;
   }
-  for (const k of ['partner_id', 'account_id', 'to_account_id'] as const) {
-    if (out[k]) {
-      const table = k === 'partner_id' ? 'partners' : 'accounts';
-      if (!(await q1(`SELECT 1 FROM ${table} WHERE id=$1`, [out[k]], db))) e('Unknown ' + (k === 'partner_id' ? 'partner' : 'account') + '.');
-    }
-  }
+  if (out.partner_id && !L.partner_ok) e('Unknown partner.');
+  if (out.account_id && !L.account_ok) e('Unknown account.');
+  if (out.to_account_id && !L.to_account_ok) e('Unknown account.');
 
   // partner split
   let shares: { partner_id: number; share_pct: number; amount: number }[] = [];
   if (SPLIT_TYPES.includes(t)) {
     let src = i.shares.filter((s) => s.share_pct !== 0);
     if (!src.length) {
-      const defs = await q<any>('SELECT partner_id, sales_pct, cost_pct FROM project_partner_shares WHERE project_id=$1', [project.id], db);
-      src = defs.map((d) => ({ partner_id: d.partner_id, share_pct: t === 'sale' ? d.sales_pct : d.cost_pct }));
+      const defs: any[] = L.defs ?? [];
+      src = defs.map((d) => ({ partner_id: Number(d.partner_id), share_pct: Number(t === 'sale' ? d.sales_pct : d.cost_pct) }));
     }
     const total = src.reduce((s, x) => s + x.share_pct, 0);
     if (Math.abs(total - 100) > 0.0001) e(`The partner split must add up to 100% (it is ${total}%).`);
     if (src.some((s) => s.share_pct < 0)) e('Shares cannot be negative.');
     shares = src.map((s) => ({ ...s, amount: (out.amount * s.share_pct) / 100 }));
   }
-  return { row: out, shares };
+  return { row: out, shares, project: project as { name: string; status: string } | null };
 }
 
 async function nextSerial(c: PoolClient, projectId: number | null, type: string): Promise<number> {
@@ -207,9 +215,11 @@ export async function insertTxn(
     `INSERT INTO transactions(${cols.join(',')}) VALUES (${cols.map((_, i) => '$' + (i + 1)).join(',')}) RETURNING id`,
     cols.map((k) => all[k]), c,
   );
-  for (const s of shares) {
-    await q('INSERT INTO transaction_shares(transaction_id, partner_id, share_pct, amount) VALUES ($1,$2,$3,$4)',
-      [r!.id, s.partner_id, s.share_pct, s.amount], c);
+  if (shares.length) {
+    // all shares in one statement (one round trip to the database)
+    await q(`INSERT INTO transaction_shares(transaction_id, partner_id, share_pct, amount)
+             SELECT $1, x.partner_id, x.share_pct, x.amount FROM json_to_recordset($2::json) AS x(partner_id int, share_pct numeric, amount numeric)`,
+      [r!.id, JSON.stringify(shares)], c);
   }
   return r!.id;
 }
@@ -218,21 +228,43 @@ export async function insertTxn(
  * Creates a PENDING entry. `requestKey` (an idempotency key, one per form) makes a repeated submission (double
  * click, refresh, retry after a timeout) return the entry already created instead of creating a second one.
  */
-export async function createEntry(u: User, input: EntryInput, files: File[] = [], extra: Record<string, any> = {}, requestKey?: string | null) {
+export async function createEntry(u: User, input: EntryInput, files: File[] = [], extra: Record<string, any> = {}, requestKey?: string | null,
+  after?: (c: PoolClient, id: number) => Promise<void>) {
   assert(canMake(u), 'Only makers can create entries.');
-  const { row, shares } = await normalise(input);
+  const { row, shares, project: p } = await normalise(input);
   scopeCheck(u, row.project_id);
+  if (row.project_id && !extra.source_txn_id) {
+    if (p?.status === 'closed') throw new ValidationError(`${p.name} is closed. An admin can reactivate it on the project's Settings tab.`);
+  }
   const key = requestKey && /^[\w:-]{8,100}$/.test(requestKey) ? requestKey : null;
   return tx(async (c) => {
-    if (key) {
-      // the same key from the same user waits here for the first submission, then finds its entry
-      await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`req:${u.id}:${key}`]);
-      const done = await q1<{ id: number }>('SELECT id FROM transactions WHERE created_by=$1 AND request_key=$2', [u.id, key], c);
-      if (done) return done.id;
-    }
-    const id = await insertTxn(c, row, shares, { status: 'pending', created_by: u.id, ...(key ? { request_key: key } : {}), ...extra });
+    // serial numbers are per project and type: take the same lock as nextSerial(), then number the row in the INSERT
+    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`serial:${row.project_id ?? 0}:${row.type}`]);
+    const all: Record<string, any> = { ...row, status: 'pending', created_by: u.id, ...(key ? { request_key: key } : {}), ...extra };
+    const cols = Object.keys(all);
+    const vals = cols.map((k) => all[k]);
+    vals.push(all.project_id ?? null, all.type);
+    const np = cols.length;
+    // a repeated submission (same user, same request key) conflicts on the unique index: it waits for the first one
+    // to commit, inserts nothing, and gets the first entry's id below; no second entry is ever made
+    const ins = await q1<{ id: number }>(
+      `INSERT INTO transactions(${cols.join(',')}, serial_no)
+       VALUES (${cols.map((_, n) => '$' + (n + 1)).join(',')},
+               (SELECT COALESCE(MAX(serial_no), 0) + 1 FROM transactions WHERE project_id IS NOT DISTINCT FROM $${np + 1}::int AND type = $${np + 2}))
+       ON CONFLICT (created_by, request_key) WHERE request_key IS NOT NULL DO NOTHING
+       RETURNING id`, vals, c);
+    if (!ins) return (await q1<{ id: number }>('SELECT id FROM transactions WHERE created_by=$1 AND request_key=$2', [u.id, key], c))!.id;
+    const id = ins.id;
+    // the shares and the audit record in one statement
+    await q(
+      `WITH s AS (
+         INSERT INTO transaction_shares(transaction_id, partner_id, share_pct, amount)
+         SELECT $1, x.partner_id, x.share_pct, x.amount FROM json_to_recordset($2::json) AS x(partner_id int, share_pct numeric, amount numeric))
+       INSERT INTO audit_log(entity, entity_id, action, user_id, new_values) VALUES ('transaction', $3, 'create', $4, $5)`,
+      [id, JSON.stringify(shares), String(id), u.id, JSON.stringify({ ...row, shares, ...extra })], c);
     await saveFiles(c, id, files, u.id);
-    await audit({ entity: 'transaction', entityId: id, action: 'create', userId: u.id, newValues: { ...row, shares, ...extra } }, c);
+    // e.g. the item lines of a trading entry, saved in the same transaction (an error undoes the whole entry)
+    if (after) await after(c, id);
     return id;
   });
 }
@@ -246,6 +278,9 @@ export async function updateEntry(u: User, id: number, input: EntryInput, files:
     const cur = await q1<any>('SELECT * FROM transactions WHERE id=$1 FOR UPDATE', [id], c);
     if (!cur) throw new ValidationError('Entry not found.');
     assert(canEditTxn(u, cur), 'You can only edit your own pending or rejected entries.');
+    if (await q1('SELECT 1 FROM trade_lines WHERE transaction_id=$1 LIMIT 1', [id], c)) {
+      throw new ValidationError('This trading entry has item lines. Delete it and enter it again from Trading.');
+    }
     const { row, shares } = await normalise(input, c);
     scopeCheck(u, row.project_id);
     if (cur.source_txn_id && !['purchase', 'expense'].includes(row.type)) throw new ValidationError('A moved undistributed expense must stay a Purchase or Expense.');
@@ -383,7 +418,7 @@ export const MAX_MB = Number(process.env.MAX_UPLOAD_MB || (process.env.VERCEL ? 
 const MAX_FILE = MAX_MB * 1024 * 1024;
 const OK_MIME = /^(application\/pdf|image\/(png|jpe?g|gif|webp|heic))$/;
 
-async function saveFiles(c: PoolClient, txnId: number, files: File[], userId: number) {
+export async function saveFiles(c: PoolClient, txnId: number, files: File[], userId: number) {
   for (const f of files) {
     if (!f || typeof f === 'string' || !f.size) continue;
     if (f.size > MAX_FILE) throw new ValidationError(`${f.name} is larger than ${MAX_MB} MB. Compress or scan it at a lower resolution.`);
