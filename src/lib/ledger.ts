@@ -1,4 +1,5 @@
 import 'server-only';
+import { booksScope, cached, TAG } from './cache';
 import { cache } from 'react';
 import { q } from './db';
 import type { User } from './types';
@@ -57,7 +58,7 @@ export type PartnerSettlement = {
  *   Balance to pay    = Total due − Withdrawn
  * Undistributed expenses are reported separately and excluded.
  */
-export async function partnerSettlement(u: User, f: Filters = {}): Promise<{ rows: PartnerSettlement[]; total: PartnerSettlement }> {
+async function partnerSettlementQ(u: User, f: Filters = {}): Promise<{ rows: PartnerSettlement[]; total: PartnerSettlement }> {
   const params: unknown[] = [];
   const where = txnWhere(u, f, params);
   const partnerCond = f.partnerId ? `WHERE p.id = ${Number(f.partnerId)}` : '';
@@ -131,7 +132,7 @@ export type ProjectTotals = {
   stock_purchases: number;
 };
 
-export async function projectTotals(u: User, f: Filters = {}): Promise<ProjectTotals[]> {
+async function projectTotalsQ(u: User, f: Filters = {}): Promise<ProjectTotals[]> {
   const params: unknown[] = [];
   const where = txnWhere(u, { ...f, projectId: undefined }, params);
   const pw: string[] = [projectFilter(u, 'p.id', params)];
@@ -193,7 +194,7 @@ const MOVEMENTS_SQL = `
     FROM transactions t WHERE t.status='approved' AND t.account_id IS NOT NULL AND
          (t.type IN ('withdrawal','transfer') OR (t.type IN ('purchase','expense','undistributed') AND t.paid_by='company'))`;
 
-export async function accountBalances(): Promise<AccountBalance[]> {
+async function accountBalancesQ(): Promise<AccountBalance[]> {
   return q<AccountBalance>(
     `WITH m AS (${MOVEMENTS_SQL})
      SELECT a.*, COALESCE(SUM(m.amt_in),0) AS money_in, COALESCE(SUM(m.amt_out),0) AS money_out,
@@ -307,7 +308,7 @@ export async function receivables(u: User, f: Filters = {}, asOf?: string): Prom
 }
 
 /** Per request (the layout and the dashboard both need it). */
-export const pendingCount = cache(async (u: User): Promise<number> => {
+const pendingCountQ = (async (u: User): Promise<number> => {
   const params: unknown[] = [];
   const pf = projectFilter(u, 't.project_id', params);
   const r = await q<{ n: number }>(`SELECT COUNT(*)::int AS n FROM transactions t WHERE t.status='pending' AND ${pf}`, params);
@@ -317,7 +318,7 @@ export const pendingCount = cache(async (u: User): Promise<number> => {
 export type ReceivableTotal = { client_id: number; client: string; sales: number; received: number; outstanding: number };
 
 /** Receivables per client totalled in the database (no ageing), for the dashboard. */
-export async function receivableTotals(u: User): Promise<ReceivableTotal[]> {
+async function receivableTotalsQ(u: User): Promise<ReceivableTotal[]> {
   const params: unknown[] = [];
   const where = txnWhere(u, {}, params);
   return q<ReceivableTotal>(
@@ -335,9 +336,23 @@ export async function receivableTotals(u: User): Promise<ReceivableTotal[]> {
 }
 
 /** Pending entries by type, for the dashboard warning. */
-export async function pendingByType(u: User) {
+async function pendingByTypeQ(u: User) {
   const params: unknown[] = [];
   const pf = projectFilter(u, 't.project_id', params);
   return q<{ type: string; n: number; amt: number }>(
     `SELECT type, COUNT(*)::int AS n, SUM(amount) AS amt FROM transactions t WHERE status='pending' AND ${pf} GROUP BY type ORDER BY type`, params);
 }
+
+/* cached versions (see booksScope in cache.ts): same results, refreshed by every save, approval or admin change */
+const _ps = cached((u: User, f: Filters) => partnerSettlementQ(u, f), 'books:settlement', [TAG.books]);
+const _pt = cached((u: User, f: Filters) => projectTotalsQ(u, f), 'books:project-totals', [TAG.books]);
+const _rt = cached((u: User) => receivableTotalsQ(u), 'books:receivables', [TAG.books]);
+const _pb = cached((u: User) => pendingByTypeQ(u), 'books:pending-by-type', [TAG.books]);
+const _pc = cached((u: User) => pendingCountQ(u), 'books:pending-count', [TAG.books]);
+const _ab = cached(() => accountBalancesQ(), 'books:account-balances', [TAG.books]);
+export const partnerSettlement = (u: User, f: Filters = {}) => _ps(booksScope(u), f);
+export const projectTotals = (u: User, f: Filters = {}) => _pt(booksScope(u), f);
+export const receivableTotals = (u: User) => _rt(booksScope(u));
+export const pendingByType = (u: User) => _pb(booksScope(u));
+export const pendingCount = cache((u: User) => _pc(booksScope(u)));
+export const accountBalances = () => _ab();

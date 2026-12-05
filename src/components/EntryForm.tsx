@@ -101,6 +101,11 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
   };
   const splitTotal = lk.partners.reduce((s, p) => s + (Number(shares[p.id]) || 0), 0);
 
+  // Quick form: the fields most entries need are always shown; currency, method, a custom split, comments and
+  // attachments sit under "More details", which opens by itself when one of them is in use
+  const [moreOpen, setMoreOpen] = useState(() => !!(initial.comments || initial.method || (initial.currency && initial.currency !== 'AED')));
+  const showMore = moreOpen || currency !== 'AED' || splitMode === 'custom';
+
   const heads = lk.heads.filter((h) => h.active !== false && (type === 'sale' ? h.category === 'sale' : h.category === 'cost'));
   const activeAccounts = lk.accounts.filter((a) => a.active !== false);
 
@@ -184,11 +189,6 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
                 </select>
               </div>
             )}
-            <div className="field">
-              <label htmlFor="method">Method</label>
-              <input id="method" name="method" list="methods" defaultValue={initial.method || ''} placeholder="Enbd CC, Mashreq CC, RAK, Transfer…" />
-              <datalist id="methods">{lk.methods.map((m) => <option key={m} value={m} />)}</datalist>
-            </div>
           </div>
           {type === 'undistributed' && <p className="hint">Undistributed expenses are kept out of the partner settlement until they are moved into Purchase or Expense.</p>}
         </fieldset>
@@ -241,18 +241,39 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
       )}
 
       <div className="row">
-        <div className="field">
-          <label htmlFor="currency">Currency</label>
-          <select id="currency" name="currency" value={currency} onChange={(e) => onCurrency(e.target.value)}>
-            {Object.keys(lk.rates).map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-        </div>
         {currency === 'AED' ? (
           <div className="field">
             <label htmlFor="amount">Amount (AED)</label>
             <input id="amount" name="amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
           </div>
         ) : (
+          <div className="field">
+            <label>Amount (AED)</label>
+            <input value={fmt(aed)} readOnly tabIndex={-1} />
+            <div className="hint">{foreign || 0} {currency} × {rate || 0}, see More details</div>
+          </div>
+        )}
+        {hasSplit && (
+          <div className="field">
+            <label>Split between partners</label>
+            <div className="splitsum">
+              {splitMode === 'equal' ? `Equal: ${lk.partners.map((p) => `${p.short_name || p.name} ${Number(equalShares[p.id])}%`).join(', ')}` : `Custom: ${lk.partners.map((p) => `${p.short_name || p.name} ${Number(shares[p.id]) || 0}%`).join(', ')}`}
+              {' '}<button type="button" className="linkbtn" onClick={() => { setMoreOpen(true); onSplitMode(splitMode === 'equal' ? 'custom' : 'equal'); }}>{splitMode === 'equal' ? 'Change' : 'Use equal'}</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <details className="more" open={showMore} onToggle={(e) => setMoreOpen((e.target as HTMLDetailsElement).open)}>
+        <summary>More details <span className="muted small">currency, payment method, split, comments, attachments</span></summary>
+      <div className="row">
+        <div className="field">
+          <label htmlFor="currency">Currency</label>
+          <select id="currency" name="currency" value={currency} onChange={(e) => onCurrency(e.target.value)}>
+            {Object.keys(lk.rates).map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+        {currency !== 'AED' && (
           <>
             <div className="field">
               <label htmlFor="foreign_amount">Amount in {currency}</label>
@@ -262,11 +283,14 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
               <label htmlFor="exchange_rate">Rate (1 {currency} = ? AED)</label>
               <input id="exchange_rate" name="exchange_rate" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} required />
             </div>
-            <div className="field">
-              <label>Amount (AED)</label>
-              <input value={fmt(aed)} readOnly tabIndex={-1} />
-            </div>
           </>
+        )}
+        {(isCost || type === 'withdrawal' || type === 'capital') && (
+          <div className="field">
+            <label htmlFor="method">Payment method</label>
+            <input id="method" name="method" list="methods" defaultValue={initial.method || ''} placeholder="Enbd CC, Mashreq CC, RAK, Transfer…" />
+            <datalist id="methods">{lk.methods.map((m) => <option key={m} value={m} />)}</datalist>
+          </div>
         )}
       </div>
 
@@ -308,6 +332,7 @@ export function EntryForm({ lk, initial, action, submitLabel, today, maxMb = 10 
         <label htmlFor="files">Attach receipt / invoice (PDF or image, max {maxMb} MB each)</label>
         <input id="files" name="files" type="file" multiple accept="application/pdf,image/*" />
       </div>
+      </details>
       <div className="actions">
         <button disabled={busy} data-busy-text={type === 'transfer' ? 'Processing transfer…' : 'Saving…'}>{busy ? 'Saving…' : submitLabel}</button>
         <span className="muted small">Saved entries are PENDING until a checker approves them.</span>

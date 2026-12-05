@@ -2,7 +2,7 @@ import 'server-only';
 import { q } from './db';
 import type { User } from './types';
 import { projectFilter } from './perms';
-import { cached, TAG } from './cache';
+import { booksScope, cached, TAG } from './cache';
 import type { TxnRow } from '@/components/ui';
 
 /** Rows per page in every entries table. */
@@ -112,7 +112,7 @@ export type TxnPage = {
 };
 
 /** One page of transactions, filtered, searched and totalled in the database. */
-export async function pageTxns(u: User, f: ListFilters, page = 1, opts: { shares?: boolean } = {}): Promise<TxnPage> {
+async function pageTxnsQ(u: User, f: ListFilters, page = 1, opts: { shares?: boolean } = {}): Promise<TxnPage> {
   const params: unknown[] = [];
   const where = listWhere(u, f, params);
   const p = Math.max(1, Math.floor(page) || 1);
@@ -154,3 +154,7 @@ export async function lookups(u: User) {
   const projects = u.restrictProjects ? m.projects.filter((p: any) => u.projectIds.includes(p.id)) : m.projects;
   return { ...m, projects };
 }
+
+const _pg = cached((u: User, f: ListFilters, page: number, opts: { shares?: boolean }) => pageTxnsQ(u, f, page, opts), 'books:page', [TAG.books]);
+/** One page of entries (cached like the totals; createdBy filters are per user and part of the key). */
+export const pageTxns = (u: User, f: ListFilters, page = 1, opts: { shares?: boolean } = {}) => _pg(booksScope(u), f, page, opts);

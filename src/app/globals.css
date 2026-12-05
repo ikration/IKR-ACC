@@ -194,3 +194,17 @@ h1 { font-size: 1.6rem; font-weight: 700; letter-spacing: -.01em; }
 .inline-form .check input, .check input[type=checkbox], .check input[type=radio] { flex: none; min-width: 0; width: auto; }
 .choice { border: 1px solid #d0d5dd; border-radius: 10px; padding: .55rem .85rem; background: #fff; cursor: pointer; }
 .choice:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+/* quick entry form */
+details.more { border: 1px dashed #d0d5dd; border-radius: var(--radius); padding: .6rem .9rem; margin: .4rem 0 1rem; background: #fcfcfd; }
+details.more > summary { cursor: pointer; font-weight: 600; list-style: none; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::before { content: '+ '; color: var(--brand); }
+details.more[open] > summary::before { content: '− '; }
+details.more[open] > summary { margin-bottom: .8rem; }
+.splitsum { padding: .55rem 0; }
+/* collapsible "More" group in the menu */
+details.navmore > summary { list-style: none; cursor: pointer; color: #667085; font-size: .75rem; text-transform: uppercase; letter-spacing: .08em; padding: .9rem .7rem .3rem; }
+details.navmore > summary::-webkit-details-marker { display: none; }
+details.navmore > summary::after { content: ' ▸'; }
+details.navmore[open] > summary::after { content: ' ▾'; }
+.bulkbar { display: flex; align-items: center; gap: 1rem; justify-content: space-between; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .8rem; margin-bottom: .6rem; }

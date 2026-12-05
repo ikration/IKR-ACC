@@ -162,3 +162,38 @@ the database (section 2) is the fix that matters on the live site.
   3. Give a second user the Checker role (Users & Roles) so entries can be approved.
 - **Rollback:** revert the merge commit and redeploy. No data change has to be undone.
 - **New optional environment variables:** `PG_IDLE_MS` (default 30000) and `PG_POOL_MAX` (default 3 on Vercel).
+
+## 7. Update, 5 December: caching and a simpler flow
+
+**Speed**
+
+- Totals, balances, settlement figures, the pending count and entry lists are now kept in the Next.js data cache, per
+  access scope (all-projects users share one copy).
+- Every server action marks them changed, so the page after a save, approval, void, import or admin edit is always
+  fresh. The e2e test checks that the dashboard balance and the pending badge match the database after all its steps.
+- A page with nothing new since the last visit needs only the session lookup.
+- Timings, measured with the same method as section 5:
+
+  | Page | +20 ms per round trip | +100 ms per round trip |
+  |---|---|---|
+  | Dashboard | 0.11 s | 0.18 to 0.29 s |
+  | Transactions | 0.14 s | 0.27 s |
+  | Save entry | 0.22 s | 0.78 s |
+  | Approve | 0.14 s | 0.29 s |
+
+**Simpler workflow** (nothing removed, existing data unchanged)
+
+- **Menu:** Dashboard, Transactions, Projects, Bank & Cash, Partner Accounts, Approvals and Reports. Clients, Shared
+  Costs, Trading, Recurring, Import / Export, Users & Roles, Settings and AI Assistant are under **More**, which opens
+  by itself on those pages.
+- **Quick entry form:** type, date, project, description, head, who paid or which account, and amount are always
+  shown, with a one-line split summary ("Equal: Kagi 50%, Husain M 50%", plus a **Change** button). Currency, payment
+  method, a custom split, comments and attachments are under **More details**, which opens by itself when one of
+  them is in use.
+- **Dashboard:** the company balance, the key figures and the project table. The receivables and partner tables fold
+  away, and the long pending warning is gone (the Pending approvals card stays).
+- **Approvals:** tick rows, or "Select all on this page", then press **Approve selected**. Each entry gets the same
+  server checks as a single approval, and one that fails doesn't stop the others.
+
+**Tests:** 22 of 22 workflow checks (including bulk approval and cache freshness), the earlier suite 27 of 27, and
+`verify:xoom` passes.

@@ -1,4 +1,5 @@
 'use server';
+import { invalidate, TAG } from '@/lib/cache';
 import { redirect, unstable_rethrow } from 'next/navigation';
 import { refresh } from 'next/cache';
 import { requireUserApi } from '@/lib/auth';
@@ -24,6 +25,7 @@ async function createEntryImpl(_: EntryState, fd: FormData): Promise<EntryState>
   try {
     const u = await requireUserApi();
     id = await createEntry(u, parseEntryForm(fd), files(fd), {}, s(fd, 'request_key') || null);
+    invalidate(TAG.books);
   } catch (e) {
     unstable_rethrow(e);
     if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[entry save failed]', e);
@@ -40,6 +42,7 @@ async function updateEntryImpl(id: number, _: EntryState, fd: FormData): Promise
   try {
     const u = await requireUserApi();
     await updateEntry(u, id, parseEntryForm(fd), files(fd));
+    invalidate(TAG.books);
   } catch (e) {
     unstable_rethrow(e);
     if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[entry save failed]', e);
@@ -65,6 +68,26 @@ export async function approveAction(fd: FormData) {
 }
 
 export type Decision = { ok?: string; error?: string };
+export type BulkDecision = { approved: number[]; failed: { id: number; error: string }[] };
+
+/** Approves several entries at once (the ticked rows of the queue). Each one is checked exactly as a single
+ *  approval is: pending, made by someone else, in the checker's projects. One that fails does not stop the rest. */
+export async function approveManyAction(ids: number[]): Promise<BulkDecision> {
+  return timed('POST', 'action approve selected', async () => {
+    const out: BulkDecision = { approved: [], failed: [] };
+    let u;
+    try { u = await requireUserApi(); } catch (e) { unstable_rethrow(e); return { approved: [], failed: ids.map((id) => ({ id, error: errorMessage(e) })) }; }
+    for (const id of [...new Set(ids)].filter((x) => Number.isInteger(x) && x > 0).slice(0, 200)) {
+      try { await approveEntry(u, id); out.approved.push(id); } catch (e) {
+        unstable_rethrow(e);
+        if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[bulk approve failed]', id, e);
+        out.failed.push({ id, error: errorMessage(e) });
+      }
+    }
+    if (out.approved.length) { invalidate(TAG.books); refresh(); }
+    return out;
+  }, (r) => (r.failed.length && !r.approved.length ? 422 : 200));
+}
 
 /**
  * Approve or reject from the approval queue without leaving the page. The row is updated on screen at once
@@ -84,6 +107,7 @@ async function decide(id: number, decision: 'approve' | 'reject', reason?: strin
     if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[decision failed]', id, e);
     return { error: errorMessage(e) };
   }
+  invalidate(TAG.books);
   refresh();
   return { ok: decision === 'approve' ? 'Approved' : 'Rejected' };
 }

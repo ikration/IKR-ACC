@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { cache, Suspense } from 'react';
 import { requireUser } from '@/lib/auth';
-import { accountBalances, partnerSettlement, pendingByType, pendingCount, projectTotals, receivableTotals } from '@/lib/ledger';
+import { accountBalances, partnerSettlement, pendingCount, projectTotals, receivableTotals } from '@/lib/ledger';
 import { canSeeCompany } from '@/lib/perms';
 
 import { fmtAmt } from '@/lib/format';
@@ -29,19 +29,21 @@ export default async function Dashboard() {
         <div className="alert info">You have access to selected projects only, so company bank balances are not shown.</div>
       )}
       <Suspense fallback={<SkeletonCards n={4} />}><KeyFigures u={u} /></Suspense>
-      <Suspense fallback={null}><PendingWarning u={u} /></Suspense>
       <h2>Projects</h2>
       <Suspense fallback={<SkeletonTable rows={4} cols={8} />}><ProjectTable u={u} /></Suspense>
+      <details className="more">
+        <summary>Receivables by client and partner totals</summary>
       <div className="grid g2">
         <div>
-          <h2>Receivables by client</h2>
+          <h2 style={{ marginTop: 0 }}>Receivables by client</h2>
           <Suspense fallback={<SkeletonTable rows={3} cols={4} />}><Receivables u={u} /></Suspense>
         </div>
         <div>
-          <h2>Partners across all projects</h2>
+          <h2 style={{ marginTop: 0 }}>Partners across all projects</h2>
           <Suspense fallback={<SkeletonTable rows={2} cols={4} />}><Partners u={u} company={company} /></Suspense>
         </div>
       </div>
+      </details>
     </>
   );
 }
@@ -82,16 +84,6 @@ async function KeyFigures({ u }: { u: User }) {
   );
 }
 
-async function PendingWarning({ u }: { u: User }) {
-  const rows = await pendingByType(u);
-  if (!rows.length) return null;
-  return (
-    <div className="alert warn">
-      <strong>Pending, not counted yet:</strong>{' '}
-      {rows.map((p) => `${p.n} ${p.type} (${fmtAmt(p.amt)})`).join(' · ')}
-    </div>
-  );
-}
 
 async function ProjectTable({ u }: { u: User }) {
   const rows = await projects(u);

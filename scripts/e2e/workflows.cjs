@@ -107,6 +107,7 @@ function expectDelta(label, before, after, path, want) {
       await sel(p, 'project_id', 'Xoom Assets Tracker');
       await p.locator('form.card select[name=head_id]').selectOption({ index: 1 }).catch(() => {});
       await p.fill('input[name=amount]', '1000');
+      await p.click('.splitsum button:has-text("Change")'); // opens More details on Custom %
       const shares = p.locator('input[name^=share_]');
       await shares.nth(0).fill('60'); await shares.nth(1).fill('40');
     });
@@ -139,6 +140,7 @@ function expectDelta(label, before, after, path, want) {
       await p.check('input[name=paid_by][value=partner]');
       await sel(p, 'partner_id', P1);
       await p.locator('form.card select[name=head_id]').selectOption({ index: 1 });
+      await p.click('details.more > summary'); // currency is under More details
       await p.locator('select[name=currency]').selectOption('USD');
       await p.fill('input[name=foreign_amount]', '100');
       await p.fill('input[name=exchange_rate]', '3.6725');
@@ -265,6 +267,27 @@ function expectDelta(label, before, after, path, want) {
     return [expectDelta(BANK, b0, a, `accounts|${BANK}`, -400), expectDelta('client receivable', b0, a, `clients|${CLIENT}`, 400), `${n} audit records kept`].join(', ');
   });
 
+  await step('Approve several entries at once from the queue', async () => {
+    const ids = [];
+    for (let k = 0; k < 3; k++) {
+      await maker.goto(`${base}/entries/new?type=expense&project=${PID}`);
+      const r = await save(maker, async (p) => { await sel(p, 'partner_id', P1); await p.locator('form.card select[name=head_id]').selectOption({ index: 1 }); await p.fill('input[name=amount]', String(11 + k)); });
+      ids.push(r.eid);
+    }
+    let found = 0;
+    for (let pg = 1; pg <= 10 && found < ids.length; pg++) {
+      await checker.goto(`${base}/approvals?page=${pg}`);
+      for (const id of ids) { const cb = checker.locator(`tr:has(a[href="/entries/${id}"]) input[type=checkbox]`); if (await cb.count()) { await cb.check(); found++; } }
+      if (found) break;
+    }
+    if (found !== ids.length) throw new Error(`found ${found} of ${ids.length} in the queue`);
+    await checker.getByRole('button', { name: /Approve selected \(3\)/ }).click();
+    const t = await toast(checker, 'ok');
+    const st = sql(`SELECT string_agg(status, ',') FROM transactions WHERE id IN (${ids.join(',')})`);
+    if (st !== 'approved,approved,approved') throw new Error(st);
+    return `"${t}"; statuses ${st}`;
+  });
+
   await step('Duplicate submission creates one entry', async () => {
     const before = Number(sql('SELECT count(*) FROM transactions'));
     await maker.goto(`${base}/entries/new?type=expense&project=${PID}`);
@@ -346,6 +369,18 @@ function expectDelta(label, before, after, path, want) {
     await admin.locator('select[name=status]').selectOption('active'); await admin.locator('form.card button').click(); await toast(admin, 'ok');
     const bal = sql(`SELECT opening_balance FROM accounts WHERE name='Bank ${tag}'`);
     return `client, project #${npid} (default sale split ${shares.join('/')}), bank opening ${bal}, head added; closed project refused: "${err.slice(0, 60)}"; reopened`;
+  });
+
+  await step('Cached pages show fresh figures after saves and approvals', async () => {
+    // pages cache their totals until something changes: after all the steps above they must match the database
+    const sn = snap();
+    await checker.goto(base + '/');
+    const hero = Number((await checker.locator('.hero .value').innerText()).replace(/[^0-9.-]/g, ''));
+    const pend = Number(sql(`SELECT count(*) FROM transactions WHERE status='pending'`));
+    const pill = Number((await checker.locator('.side nav a[href="/approvals"] .pill').innerText().catch(() => '0')) || 0);
+    if (!near(hero, sn.companyTotal)) throw new Error(`dashboard shows ${hero}, books say ${sn.companyTotal}`);
+    if (pill !== pend) throw new Error(`pending badge ${pill}, database ${pend}`);
+    return `dashboard balance ${hero.toFixed(2)} = books; pending badge ${pill} = database`;
   });
 
   await step('No browser errors', async () => { if (errors.length) throw new Error(errors.slice(0, 3).join(' | ')); return 'none'; });

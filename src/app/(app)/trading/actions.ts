@@ -1,4 +1,5 @@
 'use server';
+import { invalidate, TAG } from '@/lib/cache';
 import { redirect, unstable_rethrow } from 'next/navigation';
 import { requireUserApi } from '@/lib/auth';
 import { createTradeEntry, parseTradeForm, saveItem } from '@/lib/trading';
@@ -19,6 +20,7 @@ async function createImpl(_: EntryState, fd: FormData): Promise<EntryState> {
   try {
     const u = await requireUserApi();
     id = await createTradeEntry(u, parseTradeForm(fd), files(fd), s(fd, 'request_key') || null);
+    invalidate(TAG.books);
   } catch (e) {
     unstable_rethrow(e);
     if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[trade save failed]', e);
