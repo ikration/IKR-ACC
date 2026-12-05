@@ -15,6 +15,8 @@ export function navItems(f: NavFlags, pending: number): Item[] {
     { href: '/entries', label: 'Transactions', icon: 'txn', show: true },
     { href: '/clients', label: 'Clients', icon: 'clients', show: true },
     { href: '/projects', label: 'Projects', icon: 'projects', show: true },
+    { href: '/shared', label: 'Shared Costs', icon: 'shared', show: true },
+    { href: '/trading', label: 'Trading', icon: 'trading', show: true },
     { href: '/accounts', label: 'Bank & Cash', icon: 'bank', show: f.company },
     { href: '/partners', label: 'Partner Accounts', icon: 'partners', show: f.company },
     { href: '/approvals', label: 'Approvals', icon: 'approvals', show: f.checker || f.maker, badge: pending },

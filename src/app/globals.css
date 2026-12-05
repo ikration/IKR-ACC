@@ -69,6 +69,12 @@ p { line-height: 1.5; }
 .addlist a span { color: var(--muted); font-size: .8rem; }
 .addlist a:hover, .addlist a:focus { background: var(--brand-soft); text-decoration: none; outline: 0; }
 .addlist a:hover strong { color: var(--brand); }
+.addlist { max-height: min(78vh, 640px); overflow-y: auto; }
+.addsep { border-top: 1px solid var(--line); margin: .35rem .3rem; padding: .45rem .4rem .1rem; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+/* trading item lines and shared-cost split tables */
+.lines td input, .lines td select { width: 100%; min-width: 0; }
+.lines td.num input { text-align: right; }
+.segtabs { display: flex; gap: .4rem; margin: 0 0 1rem; flex-wrap: wrap; }
 
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }

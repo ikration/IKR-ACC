@@ -46,7 +46,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const typ = TABS.find((t) => t[0] === tab)?.[2];
   return (
     <>
-      <PageHead title={project.name} sub={<>{project.client ?? 'No client'} · {project.code} · <span className={`badge ${project.status === 'active' ? 'b-approved' : 'b-muted'}`}>{project.status}</span> · default split {partners.map((p) => `${p.short_name} ${Number(p.sales_pct ?? 0)}%/${Number(p.cost_pct ?? 0)}%`).join(', ')} (sales/cost)</>}>
+      <PageHead title={project.name} sub={<>{project.client ?? 'No client'} · {project.code} · <span className="badge b-muted">{project.segment === 'trading' ? 'Trading' : 'Service'}</span> · <span className={`badge ${project.status === 'active' ? 'b-approved' : 'b-muted'}`}>{project.status}</span> · default split {partners.map((p) => `${p.short_name} ${Number(p.sales_pct ?? 0)}%/${Number(p.cost_pct ?? 0)}%`).join(', ')} (sales/cost)</>}>
         {canAddEntry(u) && project.status === 'active' && (typ
           ? <Link className="btn addbtn" href={`/entries/new?project=${pid}&type=${typ}`}>+ Add {ENTRY_TYPES.find((t) => t[0] === typ)?.[1]}</Link>
           : <AddEntryMenu query={`project=${pid}`} types={['sale', 'receipt', 'purchase', 'expense', 'undistributed', 'withdrawal', 'capital']} />)}
@@ -99,7 +99,7 @@ async function Overview({ u, pid }: { u: User; pid: number }) {
       <div className="grid g4">
         <Stat label="Sales" value={<Money v={tot.sales} />} />
         <Stat label="Received" value={<Money v={tot.received} />}><div className="muted small">Outstanding {<Money v={tot.outstanding} />}</div></Stat>
-        <Stat label="Purchase + Expenses" value={<Money v={tot.costs} />}><div className="muted small">Purchase <Money v={tot.purchase} /> · Expenses <Money v={tot.expense} /></div></Stat>
+        <Stat label="Purchase + Expenses" value={<Money v={tot.costs} />}><div className="muted small">Purchase <Money v={tot.purchase} /> · Expenses <Money v={tot.expense} />{tot.shared_costs > 0 && <> · incl. <Link href="/shared">shared costs</Link> <Money v={tot.shared_costs} /></>}</div></Stat>
         <Stat label="Net profit" value={<Money v={tot.net_profit} />} />
       </div>
       {tot.pending > 0 && <div className="alert warn">{tot.pending} pending entr{tot.pending === 1 ? 'y is' : 'ies are'} not counted yet.</div>}
@@ -119,6 +119,7 @@ function Settings({ project, partners, clients }: { project: any; partners: any[
         <div className="field"><label>Project name</label><input name="name" defaultValue={project.name} required /></div>
         <div className="field"><label>Code</label><input name="code" defaultValue={project.code} /></div>
         <div className="field"><label>Client</label><select name="client_id" defaultValue={project.client_id ?? ''}><option value="">— none —</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+<div className="field"><label>Segment</label><select name="segment" defaultValue={project.segment}><option value="service">Service (client project)</option><option value="trading">Trading (goods)</option></select></div>
         <div className="field"><label>Status</label><select name="status" defaultValue={project.status}><option value="active">Active</option><option value="closed">Closed</option></select></div>
       </div>
       <h3>Default splits (used to pre-fill new entries; each line can still be changed)</h3>

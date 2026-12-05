@@ -9,3 +9,10 @@ export const ENTRY_TYPES: [string, string, string][] = [
   ['capital', 'Capital Invested', 'Partner puts money in'],
   ['transfer', 'Bank/Cash Transfer', 'Between company accounts'],
 ];
+
+/** Guided entries with their own forms: [href, label, description]. */
+export const GUIDED_ENTRIES: [string, string, string][] = [
+  ['/shared/new', 'Shared Cost', 'One bill split across several projects'],
+  ['/trading/new?kind=purchase', 'Trading Purchase', 'Buy goods into stock (item lines)'],
+  ['/trading/new?kind=sale', 'Trading Sale', 'Sell goods from stock to a customer'],
+];

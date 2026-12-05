@@ -42,16 +42,20 @@ export async function saveProjectAction(fd: FormData) {
       const splits = partners.map((p) => ({ partner_id: p.id, sales_pct: n(fd, `sales_${p.id}`) ?? 0, cost_pct: n(fd, `cost_${p.id}`) ?? 0 }));
       const st = splits.reduce((x, y) => x + y.sales_pct, 0), ct = splits.reduce((x, y) => x + y.cost_pct, 0);
       if (Math.abs(st - 100) > 0.0001 || Math.abs(ct - 100) > 0.0001) throw new ValidationError(`Default splits must each total 100% (sales ${st}%, cost ${ct}%).`);
-      const vals = { name, code, client_id: clientId, status: s(fd, 'status') === 'closed' ? 'closed' : 'active', notes: s(fd, 'notes') || null };
+      const vals = { name, code, client_id: clientId, status: s(fd, 'status') === 'closed' ? 'closed' : 'active', notes: s(fd, 'notes') || null,
+        segment: s(fd, 'segment') === 'trading' ? 'trading' : 'service' };
       let pid = id;
       if (id) {
-        const old = await q1<any>('SELECT name, code, client_id, status, notes FROM projects WHERE id=$1', [id], c);
+        const old = await q1<any>('SELECT name, code, client_id, status, notes, segment FROM projects WHERE id=$1', [id], c);
         const oldSplits = await q<any>('SELECT partner_id, sales_pct, cost_pct FROM project_partner_shares WHERE project_id=$1 ORDER BY partner_id', [id], c);
-        await q('UPDATE projects SET name=$2, code=$3, client_id=$4, status=$5, notes=$6 WHERE id=$1', [id, vals.name, vals.code, vals.client_id, vals.status, vals.notes], c);
+        if (old.segment !== vals.segment && await q1('SELECT 1 FROM transactions t JOIN trade_lines l ON l.transaction_id = t.id WHERE t.project_id = $1 LIMIT 1', [id], c)) {
+          throw new ValidationError('This project already has trading entries with items, so it must stay a Trading project.');
+        }
+        await q('UPDATE projects SET name=$2, code=$3, client_id=$4, status=$5, notes=$6, segment=$7 WHERE id=$1', [id, vals.name, vals.code, vals.client_id, vals.status, vals.notes, vals.segment], c);
         const d = diff({ ...old, splits: oldSplits }, { ...vals, splits });
         await audit({ entity: 'project', entityId: id, action: 'update', userId: u.id, oldValues: d.old, newValues: d.new }, c);
       } else {
-        pid = (await q1<any>('INSERT INTO projects(name, code, client_id, status, notes) VALUES ($1,$2,$3,$4,$5) RETURNING id', [vals.name, vals.code, vals.client_id, vals.status, vals.notes], c)).id;
+        pid = (await q1<any>('INSERT INTO projects(name, code, client_id, status, notes, segment) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [vals.name, vals.code, vals.client_id, vals.status, vals.notes, vals.segment], c)).id;
         await audit({ entity: 'project', entityId: pid, action: 'create', userId: u.id, newValues: { ...vals, splits } }, c);
       }
       await q('DELETE FROM project_partner_shares WHERE project_id=$1', [pid], c);

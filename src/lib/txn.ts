@@ -228,7 +228,8 @@ export async function insertTxn(
  * Creates a PENDING entry. `requestKey` (an idempotency key, one per form) makes a repeated submission (double
  * click, refresh, retry after a timeout) return the entry already created instead of creating a second one.
  */
-export async function createEntry(u: User, input: EntryInput, files: File[] = [], extra: Record<string, any> = {}, requestKey?: string | null) {
+export async function createEntry(u: User, input: EntryInput, files: File[] = [], extra: Record<string, any> = {}, requestKey?: string | null,
+  after?: (c: PoolClient, id: number) => Promise<void>) {
   assert(canMake(u), 'Only makers can create entries.');
   const { row, shares, project: p } = await normalise(input);
   scopeCheck(u, row.project_id);
@@ -262,6 +263,8 @@ export async function createEntry(u: User, input: EntryInput, files: File[] = []
        INSERT INTO audit_log(entity, entity_id, action, user_id, new_values) VALUES ('transaction', $3, 'create', $4, $5)`,
       [id, JSON.stringify(shares), String(id), u.id, JSON.stringify({ ...row, shares, ...extra })], c);
     await saveFiles(c, id, files, u.id);
+    // e.g. the item lines of a trading entry, saved in the same transaction (an error undoes the whole entry)
+    if (after) await after(c, id);
     return id;
   });
 }
@@ -275,6 +278,9 @@ export async function updateEntry(u: User, id: number, input: EntryInput, files:
     const cur = await q1<any>('SELECT * FROM transactions WHERE id=$1 FOR UPDATE', [id], c);
     if (!cur) throw new ValidationError('Entry not found.');
     assert(canEditTxn(u, cur), 'You can only edit your own pending or rejected entries.');
+    if (await q1('SELECT 1 FROM trade_lines WHERE transaction_id=$1 LIMIT 1', [id], c)) {
+      throw new ValidationError('This trading entry has item lines. Delete it and enter it again from Trading.');
+    }
     const { row, shares } = await normalise(input, c);
     scopeCheck(u, row.project_id);
     if (cur.source_txn_id && !['purchase', 'expense'].includes(row.type)) throw new ValidationError('A moved undistributed expense must stay a Purchase or Expense.');
@@ -412,7 +418,7 @@ export const MAX_MB = Number(process.env.MAX_UPLOAD_MB || (process.env.VERCEL ? 
 const MAX_FILE = MAX_MB * 1024 * 1024;
 const OK_MIME = /^(application\/pdf|image\/(png|jpe?g|gif|webp|heic))$/;
 
-async function saveFiles(c: PoolClient, txnId: number, files: File[], userId: number) {
+export async function saveFiles(c: PoolClient, txnId: number, files: File[], userId: number) {
   for (const f of files) {
     if (!f || typeof f === 'string' || !f.size) continue;
     if (f.size > MAX_FILE) throw new ValidationError(`${f.name} is larger than ${MAX_MB} MB. Compress or scan it at a lower resolution.`);

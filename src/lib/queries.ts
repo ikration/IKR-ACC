@@ -139,7 +139,7 @@ export async function pageTxns(u: User, f: ListFilters, page = 1, opts: { shares
 /** All master data in one cached read; refreshed when an admin changes it (see lib/cache). */
 export const masterData = cached(async () => {
   const [projects, clients, heads, partners, accounts, shares] = await Promise.all([
-    q<any>(`SELECT p.id, p.code, p.name, p.client_id, p.status FROM projects p ORDER BY p.status, p.name`),
+    q<any>(`SELECT p.id, p.code, p.name, p.client_id, p.status, p.segment FROM projects p ORDER BY p.status, p.name`),
     q<any>('SELECT id, name, active FROM clients ORDER BY name'),
     q<any>('SELECT id, name, category, active FROM heads ORDER BY category, name'),
     q<any>('SELECT id, name, short_name, active, sort_order FROM partners ORDER BY sort_order, id'),

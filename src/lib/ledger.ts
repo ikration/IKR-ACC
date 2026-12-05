@@ -12,6 +12,7 @@ export type Filters = {
   headId?: number;
   partnerId?: number;
   status?: 'approved' | 'pending' | 'open'; // open = approved + pending
+  segment?: 'service' | 'trading';
 };
 
 /** WHERE clause for transactions aliased `t`. Only APPROVED entries unless asked otherwise. */
@@ -26,6 +27,7 @@ export function txnWhere(u: User, f: Filters, params: unknown[], alias = 't'): s
   if (f.projectId) { params.push(f.projectId); w.push(`${alias}.project_id = $${params.length}`); }
   if (f.clientId) { params.push(f.clientId); w.push(`(${alias}.client_id = $${params.length} OR ${alias}.project_id IN (SELECT id FROM projects WHERE client_id = $${params.length}))`); }
   if (f.headId) { params.push(f.headId); w.push(`${alias}.head_id = $${params.length}`); }
+  if (f.segment) { params.push(f.segment); w.push(`${alias}.project_id IN (SELECT id FROM projects WHERE segment = $${params.length})`); }
   w.push(projectFilter(u, `${alias}.project_id`, params));
   return w.join(' AND ');
 }
@@ -107,6 +109,7 @@ export type ProjectTotals = {
   name: string;
   client: string | null;
   status: string;
+  segment: 'service' | 'trading';
   sales: number;
   received: number;
   outstanding: number;
@@ -122,6 +125,10 @@ export type ProjectTotals = {
   outflow: number;
   cash_balance: number;
   pending: number;
+  /** part of `costs` that came from shared costs split across projects */
+  shared_costs: number;
+  /** trading purchases with item lines (goods into stock; part of `purchase`) */
+  stock_purchases: number;
 };
 
 export async function projectTotals(u: User, f: Filters = {}): Promise<ProjectTotals[]> {
@@ -130,9 +137,12 @@ export async function projectTotals(u: User, f: Filters = {}): Promise<ProjectTo
   const pw: string[] = [projectFilter(u, 'p.id', params)];
   if (f.projectId) { params.push(f.projectId); pw.push(`p.id = $${params.length}`); }
   if (f.clientId) { params.push(f.clientId); pw.push(`p.client_id = $${params.length}`); }
+  if (f.segment) { params.push(f.segment); pw.push(`p.segment = $${params.length}`); }
   const rows = await q<ProjectTotals>(
     `WITH t AS (SELECT t.* FROM transactions t WHERE ${where})
-     SELECT p.id AS project_id, p.code, p.name, c.name AS client, p.status,
+     SELECT p.id AS project_id, p.code, p.name, c.name AS client, p.status, p.segment,
+       COALESCE(SUM(t.amount) FILTER (WHERE t.type IN ('purchase','expense') AND t.shared_cost_id IS NOT NULL),0) AS shared_costs,
+       COALESCE(SUM(t.amount) FILTER (WHERE t.type='purchase' AND EXISTS (SELECT 1 FROM trade_lines l WHERE l.transaction_id = t.id)),0) AS stock_purchases,
        COALESCE(SUM(t.amount) FILTER (WHERE t.type='sale'),0) AS sales,
        COALESCE(SUM(t.amount) FILTER (WHERE t.type='receipt'),0) AS received,
        COALESCE(SUM(t.amount) FILTER (WHERE t.type='purchase'),0) AS purchase,

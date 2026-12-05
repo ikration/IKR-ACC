@@ -6,6 +6,7 @@ import { canSeeCompany } from './perms';
 import { fmtDate, TYPE_LABELS } from './format';
 import { PermissionError } from './errors';
 import { listTxns } from './queries';
+import { tradingAnalysis } from './trading';
 
 export type Col = { key: string; label: string; kind?: 'num' | 'date' | 'text' | 'pct' };
 export type Table = { title?: string; columns: Col[]; rows: Record<string, any>[]; totals?: Record<string, any> };
@@ -13,6 +14,8 @@ export type Report = { title: string; subtitle: string; tables: Table[]; notes?:
 export type ReportParams = Filters & { accountId?: number };
 
 export const REPORTS: Record<string, { title: string; filters: string[]; company?: boolean; desc: string }> = {
+  'segment-pl': { title: 'Service vs Trading', filters: ['from', 'to', 'client', 'status'], desc: 'Profit of the Service and Trading segments, separately and combined, with every project and its share of common costs.' },
+  trading: { title: 'Trading: customers, items & stock', filters: ['from', 'to', 'project', 'client'], desc: 'Trading sales, cost of goods sold and profit per customer and per item, and stock on hand with its value.' },
   'project-pl': { title: 'Project P&L', filters: ['from', 'to', 'project', 'client', 'status'], desc: 'Sales, costs and net profit per project, with costs by head.' },
   receivables: { title: 'Client receivables & ageing', filters: ['to', 'project', 'client', 'status'], desc: 'Sales minus receipts per client, aged 0–30 / 31–60 / 61–90 / 90+ days (oldest invoices settled first).' },
   'expense-by-head': { title: 'Expense by head', filters: ['from', 'to', 'project', 'client', 'head', 'partner', 'status'], desc: 'Purchase cost, expenses and undistributed costs grouped by head. Partner = who paid.' },
@@ -78,6 +81,57 @@ export async function buildReport(name: string, u: User, p: ReportParams): Promi
           rows, totals: { name: 'Total', ...totals, margin: totals.sales ? (totals.net_profit / totals.sales) * 100 : null } },
         { title: 'By head', columns: [{ key: 'kind', label: 'Section' }, { key: 'head', label: 'Head' }, num('amount', 'Amount')],
           rows: heads.map((h) => ({ kind: h.type === 'sale' ? 'Income' : TYPE_LABELS[h.type], head: h.head ?? '(no head)', amount: h.amount })) },
+      ],
+    };
+  }
+  if (name === 'segment-pl') {
+    const [rows, tr] = await Promise.all([projectTotals(u, { ...p, projectId: undefined }), tradingAnalysis(u, { from: p.from, to: p.to, clientId: p.clientId })]);
+    const svc = rows.filter((r) => r.segment === 'service'), trd = rows.filter((r) => r.segment === 'trading');
+    const add = (rs: typeof rows, k: keyof (typeof rows)[number]) => rs.reduce((x, r) => x + (Number(r[k]) || 0), 0);
+    const sSales = add(svc, 'sales'), sCosts = add(svc, 'costs'), sShared = add(svc, 'shared_costs');
+    const tSales = add(trd, 'sales'), tOther = add(trd, 'costs') - add(trd, 'stock_purchases');
+    const line = (segment: string, sales: number, cogs: number, own: number, shared: number) => {
+      const profit = sales - cogs - own - shared;
+      return { segment, sales, cogs, own, shared, profit, margin: sales ? (profit / sales) * 100 : null };
+    };
+    const service = line('Service', sSales, 0, sCosts - sShared, sShared);
+    const trading = line('Trading', tSales, tr.cogs, tOther - add(trd, 'shared_costs'), add(trd, 'shared_costs'));
+    const combined = line('Combined', service.sales + trading.sales, trading.cogs, service.own + trading.own, service.shared + trading.shared);
+    // a trading project's profit uses its own cost of goods sold, not the goods it bought
+    const cogsBy = new Map<number, number>();
+    for (const r of trd) if (r.sales) cogsBy.set(r.project_id, (await tradingAnalysis(u, { from: p.from, to: p.to, projectId: r.project_id, clientId: p.clientId })).cogs);
+    const projRows = rows.filter((r) => r.sales || r.costs).map((r) => {
+      const own = r.costs - r.shared_costs - r.stock_purchases;
+      const cogs = cogsBy.get(r.project_id) ?? 0;
+      return { segment: r.segment === 'trading' ? 'Trading' : 'Service', name: r.name, client: r.client, sales: r.sales, cogs: cogs || null, own, shared: r.shared_costs,
+        stock: r.stock_purchases || null, profit: r.sales - cogs - own - r.shared_costs };
+    }).sort((a, b) => (a.segment === b.segment ? 0 : a.segment === 'Service' ? -1 : 1));
+    return {
+      title: def.title, subtitle,
+      notes: [...notes, ...(p.status && p.status !== 'approved' ? ['Cost of goods sold always uses approved trading entries only.'] : [])],
+      tables: [
+        { title: 'Profit by segment', columns: [{ key: 'segment', label: 'Segment' }, num('sales', 'Sales'), num('cogs', 'Cost of goods sold'), num('own', 'Direct costs'), num('shared', 'Shared costs'), num('profit', 'Profit'), { key: 'margin', label: 'Margin %', kind: 'pct' }],
+          rows: [service, trading], totals: combined },
+        { title: 'By project', columns: [{ key: 'segment', label: 'Segment' }, { key: 'name', label: 'Project' }, { key: 'client', label: 'Client' }, num('sales', 'Sales'), num('cogs', 'Cost of goods sold'), num('own', 'Own costs'), num('shared', 'Share of shared costs'), num('profit', 'Profit'), num('stock', 'Goods bought (to stock)')],
+          rows: projRows, totals: { segment: 'Total', ...sum(projRows, ['sales', 'cogs', 'own', 'shared', 'profit', 'stock']) } },
+        { title: 'Trading stock', columns: [{ key: 'line', label: '' }, num('amount', 'AED')],
+          rows: [{ line: 'Goods bought in the period', amount: tr.purchases }, { line: 'Cost of goods sold in the period', amount: tr.cogs }, { line: `Stock value on ${p.to ? fmtDate(p.to) : 'today'}`, amount: tr.stock_value }] },
+      ],
+    };
+  }
+  if (name === 'trading') {
+    const tr = await tradingAnalysis(u, { from: p.from, to: p.to, projectId: p.projectId, clientId: p.clientId });
+    const stock = tr.stock.filter((s) => s.qty_in || s.qty_out);
+    return {
+      title: def.title, subtitle: subtitle.replace(/ · (Approved \+ PENDING entries|PENDING entries only)/, ' · Approved entries'),
+      notes: ['Cost of goods sold uses the moving average purchase cost of each item.'],
+      tables: [
+        { title: 'By customer', columns: [{ key: 'client', label: 'Customer' }, num('sales', 'Sales'), num('cogs', 'Cost of goods sold'), num('profit', 'Gross profit'), { key: 'margin', label: 'Margin %', kind: 'pct' }],
+          rows: tr.customers, totals: { client: 'Total', sales: tr.sales, cogs: tr.cogs, profit: tr.gross_profit, margin: tr.sales ? (tr.gross_profit / tr.sales) * 100 : null } },
+        { title: 'By item', columns: [{ key: 'item', label: 'Item' }, { key: 'qty_sold', label: 'Qty sold' }, { key: 'unit', label: 'Unit' }, num('sales', 'Sales'), num('cogs', 'Cost of goods sold'), num('profit', 'Gross profit')],
+          rows: tr.items, totals: { item: 'Total', ...sum(tr.items, ['sales', 'cogs', 'profit']) } },
+        { title: `Stock on ${p.to ? fmtDate(p.to) : 'today'}`, columns: [{ key: 'item', label: 'Item' }, { key: 'unit', label: 'Unit' }, { key: 'qty_in', label: 'Bought' }, { key: 'qty_out', label: 'Sold' }, { key: 'qty', label: 'In stock' }, num('avg_cost', 'Average cost'), num('value', 'Stock value')],
+          rows: stock, totals: { item: 'Total', value: tr.stock_value } },
       ],
     };
   }

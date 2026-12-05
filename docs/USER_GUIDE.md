@@ -39,6 +39,25 @@ After 5 wrong passwords the account locks for 15 minutes; an admin can unlock it
 
 ---
 
+## Service projects, shared costs and trading
+
+The portal has two segments. **Service**: one project per client company (Hyperion, Qix, Xoom…). **Trading**: goods you buy and sell, kept in a project whose segment is *Trading*. Every project shows its segment on *Projects*; an admin sets it when creating the project or on the project's *Settings* tab.
+
+**Shared cost** (*Add Entry → Shared Cost*, or *Shared Costs → New*): for one bill used by several projects, for example a Contabo cloud server at 9 USD a month used by 3 projects.
+1. Enter the bill: date, head, vendor, total (USD with the rate is fine) and who paid.
+2. Tick the projects that use it and choose **Equal split** (9 USD → 3 USD each), **By %**, or **Fixed amounts**. The share of each project shows before you save; the parts always add up exactly to the bill.
+3. Save. Each project gets its own pending Purchase/Expense entry, split between partners by that project's cost split. A checker can approve all shares at once from the shared cost page.
+
+**Trading**
+1. *Trading → Items*: create each product with its unit and default selling price.
+2. *Add Entry → Trading Purchase*: supplier, then item lines (item × qty × rate). Approved purchases add to stock.
+3. *Add Entry → Trading Sale*: customer, then item lines. The portal will not let you sell more than is in stock. When the customer pays, record a normal **Receipt** in the trading project.
+4. *Trading* shows stock on hand, average cost, stock value, cost of goods sold and gross profit per customer.
+
+Cost of goods sold uses the moving average purchase cost. A trading entry with items cannot be edited; delete it while it is pending and enter it again, or ask an admin to void it once approved. The partner settlement stays cash-based (goods count as a cost when bought); the *Service vs Trading* and *Trading* reports show the profit after cost of goods sold.
+
+---
+
 ## Checker — you approve or reject
 
 1. Open **Approvals**. *Waiting for your check* lists every pending entry made by someone else (you never see your own there — nobody can approve their own entry).
@@ -68,6 +87,8 @@ Things to check: correct project and type, amount and currency/rate against the 
 **Partner settlement** (project page → *Overview & settlement*, and *Partner accounts* for all projects):
 Earnings − Cost share = Net earnings; + Personal invested (costs paid personally + capital) = **Total due**; − Withdrawn = **Balance to pay**.
 A negative balance means the partner has drawn more than is due on that project.
+
+**Service vs Trading** report: sales, cost of goods sold, direct costs, shared costs and profit for each segment and combined, plus every project with its share of shared costs. **Trading** report: trading profit by customer and by item, and stock on hand.
 
 **Reports** (all with filters for dates, project, client, head, partner, status, and Excel/PDF export): Project P&L, Client receivables & ageing,
 Expense by head, Partner settlement, Bank book, Cash book, Monthly summary. Set *Status* to “Approved + pending” to preview the effect of pending entries.

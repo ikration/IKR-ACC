@@ -6,6 +6,7 @@ import { TXN_SELECT } from '@/lib/queries';
 import { canApproveTxn, canEditTxn, canMake, canSeeCompany, canSeeProject, canVoidTxn } from '@/lib/perms';
 import { fmtAmt, fmtDate, fmtDateTime, TYPE_LABELS } from '@/lib/format';
 import { Flash, Money, PageHead, Status } from '@/components/ui';
+import { tradeLines, fmtQty } from '@/lib/trading';
 import { approveAction, deleteEntryAction, moveAction, reconcileAction, rejectAction, voidAction } from '../actions';
 
 export default async function EntryPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -25,11 +26,13 @@ export default async function EntryPage({ params, searchParams }: { params: Prom
   const name = (uid: number | null) => users.find((x) => x.id === uid)?.name ?? '—';
   const companyMoney = (t.type === 'receipt' || t.type === 'capital' || t.type === 'withdrawal' || t.type === 'transfer' || t.paid_by === 'company');
   const source = t.source_txn_id ? await q1<any>('SELECT id, serial_no FROM transactions WHERE id=$1', [t.source_txn_id]) : null;
+  const lines = t.type === 'sale' || t.type === 'purchase' ? await tradeLines(t.id) : [];
+  const editable = canEditTxn(u, t) && !lines.length;
   const pendingMove = t.type === 'undistributed' ? await q1<any>(`SELECT id FROM transactions WHERE source_txn_id=$1 AND status='pending'`, [t.id]) : null;
   return (
     <>
       <PageHead title={`${TYPE_LABELS[t.type]} #${t.serial_no ?? t.id}`} sub={<>{t.project ?? 'Company level'} · <Status s={t.status} /> {t.imported && <span className="badge b-muted">{t.tag}</span>}</>}>
-        {canEditTxn(u, t) && <Link className="btn secondary" href={`/entries/${t.id}/edit`}>Edit</Link>}
+        {editable && <Link className="btn secondary" href={`/entries/${t.id}/edit`}>Edit</Link>}
         {canEditTxn(u, t) && <form action={deleteEntryAction} id="delete"><input type="hidden" name="id" value={t.id} /><button className="danger">Delete</button></form>}
         {t.project_id && <Link className="btn secondary" href={`/projects/${t.project_id}`}>Open project</Link>}
       </PageHead>
@@ -38,6 +41,8 @@ export default async function EntryPage({ params, searchParams }: { params: Prom
       {t.status === 'rejected' && <div className="alert err"><strong>Rejected by {name(t.rejected_by)}</strong> on {fmtDateTime(t.rejected_at)}: {t.reject_reason}{t.created_by === u.id && ' — edit the entry to send it back for approval.'}</div>}
       {t.status === 'voided' && <div className="alert err"><strong>Voided by {name(t.voided_by)}</strong> on {fmtDateTime(t.voided_at)}: {t.void_reason}</div>}
       {t.moved_to_txn_id && <div className="alert info">Moved into the settlement as <Link href={`/entries/${t.moved_to_txn_id}`}>entry #{t.moved_to_txn_id}</Link>. It is no longer counted as undistributed.</div>}
+      {t.shared_cost_id && <div className="alert info">This is one project&apos;s share of <Link href={`/shared/${t.shared_cost_id}`}>shared cost #{t.shared_cost_id}</Link>. Open it to see how the bill was split.</div>}
+      {lines.length > 0 && canEditTxn(u, t) && <div className="alert info">This trading entry has item lines, so it can&apos;t be edited. Delete it and enter it again from Trading if something is wrong.</div>}
       {source && <div className="alert info">This entry moves <Link href={`/entries/${source.id}`}>Undistributed #{source.serial_no}</Link> into the settlement.</div>}
 
       <div className="grid g2">
@@ -110,10 +115,22 @@ export default async function EntryPage({ params, searchParams }: { params: Prom
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Attachments</h3>
             {files.length ? <ul>{files.map((f) => <li key={f.id}><a href={`/api/attachments/${f.id}`} target="_blank" rel="noreferrer">{f.filename}</a> <span className="muted small">({Math.round(f.size / 1024)} KB)</span></li>)}</ul> : <p className="muted">None.</p>}
-            {canEditTxn(u, t) && <p className="small"><Link href={`/entries/${t.id}/edit`}>Edit the entry</Link> to add files.</p>}
+            {editable && <p className="small"><Link href={`/entries/${t.id}/edit`}>Edit the entry</Link> to add files.</p>}
           </div>
         </div>
       </div>
+
+      {lines.length > 0 && (
+        <>
+          <h2>Items {t.type === 'sale' ? 'sold' : 'bought'}</h2>
+          <div className="tablewrap"><table>
+            <thead><tr><th>Item</th><th className="num">Qty</th><th>Unit</th><th className="num">Rate ({t.currency})</th><th className="num">Amount ({t.currency})</th>{t.currency !== 'AED' && <th className="num">Amount (AED)</th>}</tr></thead>
+            <tbody>{lines.map((l: any) => (
+              <tr key={l.id}><td>{l.item}</td><td className="num">{fmtQty(l.qty)}</td><td>{l.unit}</td><td className="num">{fmtAmt(l.rate)}</td><td className="num">{fmtAmt(l.amount)}</td>{t.currency !== 'AED' && <td className="num">{fmtAmt(l.amount_aed)}</td>}</tr>
+            ))}</tbody>
+          </table></div>
+        </>
+      )}
 
       <h2>Audit trail</h2>
       <div className="tablewrap"><table>

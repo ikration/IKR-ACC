@@ -15,6 +15,8 @@ const P: Record<string, string> = {
   assistant: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16M21 21l-4.3-4.3',
   plus: 'M12 5v14M5 12h14',
+  shared: 'M12 2v20M12 12L4 20M12 12l8 8M4 4h16',
+  trading: 'M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8',
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof P | string; size?: number }) {
