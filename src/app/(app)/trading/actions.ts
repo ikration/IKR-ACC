@@ -7,6 +7,7 @@ import { PermissionError, ValidationError } from '@/lib/errors';
 import { act, b, errorMessage, n, s } from '@/lib/actionkit';
 import { withMsg } from '@/lib/flash';
 import { timed } from '@/lib/reqlog';
+import { autoApproves } from '@/lib/perms';
 import type { EntryState } from '../entries/actions';
 
 const files = (fd: FormData) => fd.getAll('files').filter((f): f is File => typeof f !== 'string' && f.size > 0);
@@ -17,8 +18,10 @@ export async function createTradeAction(prev: EntryState, fd: FormData): Promise
 
 async function createImpl(_: EntryState, fd: FormData): Promise<EntryState> {
   let id: number;
+  let admin = false;
   try {
     const u = await requireUserApi();
+    admin = autoApproves(u);
     id = await createTradeEntry(u, parseTradeForm(fd), files(fd), s(fd, 'request_key') || null);
     invalidate(TAG.books);
   } catch (e) {
@@ -26,7 +29,7 @@ async function createImpl(_: EntryState, fd: FormData): Promise<EntryState> {
     if (!(e instanceof ValidationError || e instanceof PermissionError)) console.error('[trade save failed]', e);
     return { error: errorMessage(e) };
   }
-  redirect(withMsg(`/entries/${id}`, 'ok', 'Trading entry saved as PENDING. Stock and profit update once a checker approves it.'));
+  redirect(withMsg(`/entries/${id}`, 'ok', admin ? 'Trading entry saved and approved. Stock and profit are updated.' : 'Trading entry saved as PENDING. Stock and profit update once a checker approves it.'));
 }
 
 export async function saveItemAction(fd: FormData) {

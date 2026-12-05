@@ -3,7 +3,8 @@ import { requireUser } from '@/lib/auth';
 import { q } from '@/lib/db';
 import { txnSelect } from '@/lib/queries';
 import { ApprovalQueue, type QueueRow } from '@/components/ApprovalQueue';
-import { canCheck, canMake, projectFilter } from '@/lib/perms';
+import { autoApproves, canCheck, canMake, projectFilter } from '@/lib/perms';
+import { approveMyPendingAction } from '../entries/actions';
 import { fmtAmt, fmtDate, TYPE_LABELS } from '@/lib/format';
 import { Flash, PageHead, Pager, Status } from '@/components/ui';
 
@@ -28,7 +29,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   }));
   return (
     <>
-      <PageHead title="Approvals" sub="Checkers approve or reject entries made by others. Nobody can approve their own entry." />
+      <PageHead title="Approvals" sub="Checkers approve or reject entries made by makers. A maker cannot approve their own entry. Entries made by an admin are approved when saved." />
       <Flash sp={sp} />
       {canCheck(u) && (
         <>
@@ -40,6 +41,12 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
       {canMake(u) && (
         <>
           <h2>My pending and rejected entries ({mine.length})</h2>
+          {autoApproves(u) && mine.some((t) => t.status === 'pending') && (
+            <form action={approveMyPendingAction} className="card">
+              <p style={{ marginTop: 0 }}>These entries were saved as pending before admin entries were approved at once. As an admin you can approve them now. Each approval is recorded in the audit log.</p>
+              <button data-busy-text="Approving…">Approve my pending entries ({mine.filter((t) => t.status === 'pending').length})</button>
+            </form>
+          )}
           {!mine.length ? <div className="card muted">None.</div> : (
             <div className="tablewrap"><table>
               <thead><tr><th>Entry</th><th>Date</th><th>Type</th><th>Project</th><th className="wrap">Particular</th><th className="num">AED</th><th>Status</th><th className="wrap">Rejection reason</th></tr></thead>

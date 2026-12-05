@@ -1,6 +1,6 @@
 import { MAX_MB } from '@/lib/txn';
 import { requireUser } from '@/lib/auth';
-import { canMake, isAdmin } from '@/lib/perms';
+import { autoApproves, canMake, isAdmin } from '@/lib/perms';
 import { q1 } from '@/lib/db';
 import { grantSelfMakerAction } from '../../admin/actions';
 import { Flash } from '@/components/ui';
@@ -23,7 +23,7 @@ export default async function NewEntry({ searchParams }: { searchParams: Promise
           <form action={grantSelfMakerAction} className="card" style={{ maxWidth: 640 }}>
             <input type="hidden" name="back" value={back} />
             <h2 style={{ marginTop: 0 }}>Your account does not have the Maker role yet</h2>
-            <p>Entries are recorded by makers and approved by a different checker. As an admin you can add the Maker role to your own account. This is recorded in the audit log, and you still cannot approve your own entries.</p>
+            <p>Entries are recorded by users with the Maker role. As an admin you can add the Maker role to your own account. This is recorded in the audit log. Entries you make as an admin are approved as soon as you save them; entries by other makers still need a checker.</p>
             <button>Add the Maker role to my account</button>
           </form>
         ) : <div className="alert err">Only users with the Maker role can record entries. Ask an admin to add the role in Users &amp; Roles.</div>}
@@ -51,9 +51,9 @@ export default async function NewEntry({ searchParams }: { searchParams: Promise
     <>
       <PageHead title="Add entry" sub={sp.prefill ? 'Filled in by the AI assistant. Check every field before saving.' : 'Choose the type; the fields change to match.'} />
       <Flash sp={sp} />
-      {!other?.n && <div className="alert warn">No other active user has the Checker role, so entries you save will wait in Approvals until an admin gives someone that role in Users &amp; Roles.</div>}
-      {sp.prefill && <div className="alert info">The assistant only fills the form. Nothing is saved until you press Save, and a checker still has to approve it.</div>}
-      <EntryForm lk={lk} initial={initial} action={createEntryAction} submitLabel="Save as pending" today={todayISO()} maxMb={MAX_MB} />
+      {!other?.n && !autoApproves(u) && <div className="alert warn">No other active user has the Checker role, so entries you save will wait in Approvals until an admin gives someone that role in Users &amp; Roles.</div>}
+      {sp.prefill && <div className="alert info">The assistant only fills the form. Nothing is saved until you press Save, and {autoApproves(u) ? 'as an admin it is approved when you save it' : 'a checker still has to approve it'}.</div>}
+      <EntryForm lk={lk} initial={initial} action={createEntryAction} submitLabel={autoApproves(u) ? 'Save and approve' : 'Save as pending'} autoApprove={autoApproves(u)} today={todayISO()} maxMb={MAX_MB} />
     </>
   );
 }

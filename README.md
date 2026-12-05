@@ -126,7 +126,7 @@ Notes for Vercel:
 * Optional TOTP 2FA per user; admins can remove it for a lost phone.
 * Lockout after 5 failed sign-ins (or 2FA codes) for 15 minutes; idle timeout 30 minutes, absolute 12 hours (all adjustable in Master data → Rates & security).
 * Every server action and API route checks the user's role and project access on the server; buttons are only hidden for convenience.
-* Maker/checker: new entries are PENDING; checkers can never approve their own entry; a reason is required to reject; approved entries can never be edited or hard-deleted (enforced again by database triggers) — admins **void** them with a reason.
+* Maker/checker: entries made by a maker are PENDING and a checker can never approve their own entry; entries made by an admin are approved when saved (audited as "Auto-approved: entered by an admin"); a reason is required to reject; approved entries can never be edited or hard-deleted (enforced again by database triggers) — admins **void** them with a reason.
 * `audit_log` is append-only (database trigger) and records who did what, when, from which IP, with old and new values.
 * Users can be restricted to specific projects; they then cannot see company bank/cash or partner-wide totals.
 * Attachments (PDF/images, 10 MB) are stored in the database and served only to users with access to the entry.

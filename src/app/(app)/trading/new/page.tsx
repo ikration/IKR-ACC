@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { MAX_MB } from '@/lib/txn';
 import { requireUser } from '@/lib/auth';
-import { canMake, isAdmin } from '@/lib/perms';
+import { autoApproves, canMake, isAdmin } from '@/lib/perms';
 import { q1 } from '@/lib/db';
 import { entryLookups } from '@/lib/entrylookups';
 import { todayISO } from '@/lib/format';
@@ -37,7 +37,7 @@ export default async function NewTrade({ searchParams }: { searchParams: Promise
       {!active.length ? (
         <div className="alert info">There is no active Trading project yet. {isAdmin(u) ? <Link href="/projects?new=1&segment=trading#new">Create the trading project</Link> : 'Ask an admin to create one under Projects (segment: Trading).'}</div>
       ) : (
-        <TradeForm kind={kind} lk={lk} items={opts} tradingProjects={active} headId={head?.id ?? null} action={createTradeAction} today={todayISO()} maxMb={MAX_MB} />
+        <TradeForm kind={kind} lk={lk} items={opts} tradingProjects={active} headId={head?.id ?? null} action={createTradeAction} today={todayISO()} maxMb={MAX_MB} autoApprove={autoApproves(u)} />
       )}
     </>
   );

@@ -1,8 +1,8 @@
 import 'server-only';
 import { q, q1, tx } from './db';
-import { normalise, insertTxn, saveFiles, approveEntry, type EntryInput } from './txn';
+import { normalise, insertTxn, saveFiles, approveEntry, approveInTx, type EntryInput } from './txn';
 import { ValidationError } from './errors';
-import { assert, canMake, canSeeProject } from './perms';
+import { assert, canMake, canSeeProject, autoApproves } from './perms';
 import type { User } from './types';
 import { r2 } from './format';
 import { splitAmount, type SplitMethod } from './split';
@@ -104,6 +104,7 @@ export async function createSharedCost(u: User, i: SharedCostInput, files: File[
     }
     // the bill is attached once, to the first part (every part links to the shared cost page)
     await saveFiles(c, ids[0], files, u.id);
+    if (autoApproves(u)) for (const id of ids) await approveInTx(c, u.id, id, 'Auto-approved: entered by an admin');
     await q(`INSERT INTO audit_log(entity, entity_id, action, user_id, new_values) VALUES ('shared_cost', $1, 'create', $2, $3)`,
       [String(h.id), u.id, JSON.stringify({ ...i, total, totalAed, parts: sp.parts, entries: ids })], c);
     return h.id;

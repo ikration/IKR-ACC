@@ -2,7 +2,7 @@ import { MAX_MB } from '@/lib/txn';
 import { notFound } from 'next/navigation';
 import { requireUser } from '@/lib/auth';
 import { q, q1 } from '@/lib/db';
-import { canEditTxn } from '@/lib/perms';
+import { autoApproves, canEditTxn } from '@/lib/perms';
 import { entryLookups } from '@/lib/entrylookups';
 import { todayISO } from '@/lib/format';
 import { EntryForm } from '@/components/EntryForm';
@@ -21,7 +21,7 @@ export default async function EditEntry({ params }: { params: Promise<{ id: stri
   return (
     <>
       <PageHead title={`Edit entry #${t.serial_no ?? t.id}`} sub={t.status === 'rejected' ? `Rejected: ${t.reject_reason}` : 'Pending entry'} />
-      <EntryForm lk={lk} initial={{ ...t, shares }} action={updateEntryAction.bind(null, t.id)} submitLabel="Save changes" today={todayISO()} maxMb={MAX_MB} />
+      <EntryForm lk={lk} initial={{ ...t, shares }} action={updateEntryAction.bind(null, t.id)} submitLabel="Save changes" autoApprove={autoApproves(u)} today={todayISO()} maxMb={MAX_MB} />
     </>
   );
 }

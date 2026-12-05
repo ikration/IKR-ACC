@@ -28,6 +28,8 @@ async function step(name, fn) { try { log('PASS', name, (await fn()) || ''); } c
   const err = async (p) => (await p.locator('.alert.err').first().innerText({ timeout: 15000 })).trim();
   const maker = await login('maker@ikr.local');
   const checker = await login('checker@ikr.local');
+  // company-paid ADCB entries already in the test database before this run (the imported books)
+  const adcbOut0 = Number(sql("SELECT COALESCE(sum(amount),0) FROM transactions WHERE status='approved' AND paid_by='company' AND account_id=(SELECT id FROM accounts WHERE name='ADCB')"));
   const pid = (n) => Number(sql(`SELECT id FROM projects WHERE name='${n}'`));
   const PROJ = ['Xoom Assets Tracker', 'Qix Web Portal', 'Hyperion ERP'];
 
@@ -130,7 +132,7 @@ async function step(name, fn) { try { log('PASS', name, (await fn()) || ''); } c
     await maker.goto(base + `/trading/new?kind=${kind}`);
     await key(maker);
     if (client) await maker.selectOption('#client_id', { label: client });
-    if (kind === 'purchase') { await maker.fill('#particular', 'ABC Supplies bill 1'); await maker.selectOption('#account_id', { label: 'ADCB' }); }
+    if (kind === 'purchase') { await maker.fill('#particular', 'ABC Supplies bill 1'); await maker.selectOption('#account_id', { label: 'ADCB' }); await maker.locator('form.card select[name=head_id]').selectOption({ index: 1 }); }
     for (let k = 0; k < lines.length; k++) {
       if (k) await maker.click('button:has-text("+ Add item line")');
       const row = maker.locator('table.lines tbody tr').nth(k);
@@ -183,6 +185,8 @@ async function step(name, fn) { try { log('PASS', name, (await fn()) || ''); } c
   });
   await step('segment report: service vs trading', async () => {
     await checker.goto(base + '/reports/segment-pl');
+    // the report streams in after the loading skeleton
+    await checker.locator('main').getByText('11,000.00').first().waitFor({ timeout: 20000 }).catch(() => {});
     const txt = await checker.locator('main').innerText();
     if (!/Service/.test(txt) || !/Trading/.test(txt) || !txt.includes('11,000.00')) throw new Error(txt.slice(0, 400));
     const r = await checker.request.get(base + '/api/reports/segment-pl?format=xlsx');
@@ -197,7 +201,7 @@ async function step(name, fn) { try { log('PASS', name, (await fn()) || ''); } c
     if (!txt.includes('Qix') || !txt.includes('4,000.00')) throw new Error(txt.slice(0, 300));
   });
   await step('bank balance moved by company-paid costs', async () => {
-    const out = Number(sql("SELECT sum(amount) FROM transactions WHERE status='approved' AND paid_by='company' AND account_id=(SELECT id FROM accounts WHERE name='ADCB')"));
+    const out = Number(sql("SELECT COALESCE(sum(amount),0) FROM transactions WHERE status='approved' AND paid_by='company' AND account_id=(SELECT id FROM accounts WHERE name='ADCB')")) - adcbOut0;
     if (!near(out, 33.05 + 20250 + 24000)) throw new Error(String(out));
     return `ADCB out ${out}`;
   });
