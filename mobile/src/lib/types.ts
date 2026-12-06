@@ -19,3 +19,24 @@ export type Lookups = {
   shares: { project_id: number; partner_id: number; sales_pct: number; cost_pct: number }[];
   rates: Record<string, number>; methods: string[]; today: string;
 };
+
+export type Dashboard = {
+  company: { total: number; bank: number; cash: number; accounts: { id: number; name: string; kind: string; balance: number }[] } | null;
+  receivables: { outstanding: number; owing: number; clients: { id: number; name: string; sales: number; received: number; outstanding: number }[] };
+  partners: { id: number; name: string; totalDue: number; withdrawn: number; balance: number; undistributed: number }[];
+  pending: number;
+  trend?: { month: string; label: string; sales: number; costs: number; net: number; receipts: number }[];
+  month?: { sales: number; costs: number; net: number; receipts: number; prevSales: number; prevCosts: number; prevNet: number } | null;
+  recent?: Txn[];
+  projects: { id: number; code?: string; name: string; client: string | null; status: string; segment?: string; sales: number; received: number; outstanding: number; costs: number; net: number; pending: number }[];
+};
+
+export type Col = { key: string; label: string; kind?: 'num' | 'date' | 'text' | 'pct' };
+export type ReportTable = { title?: string; columns: Col[]; rows: Record<string, any>[]; totals?: Record<string, any>; total_rows?: number };
+export type Chart = { title: string; kind: 'bar' | 'hbar'; labels: string[]; series: { name: string; values: number[] }[] };
+export type Kpi = { label: string; value: number; prev?: number | null; kind?: 'num' | 'pct'; good?: 'up' | 'down' };
+export type Report = { title: string; subtitle: string; tables: ReportTable[]; notes?: string[]; charts?: Chart[]; kpis?: Kpi[]; params: { from: string | null; to: string | null } };
+export type ReportList = {
+  groups: { key: string; title: string; reports: { name: string; title: string; desc: string; icon: string; filters: string[] }[] }[];
+  options: Record<'projects' | 'clients' | 'partners' | 'heads' | 'accounts', { id: number; name: string }[]>;
+};

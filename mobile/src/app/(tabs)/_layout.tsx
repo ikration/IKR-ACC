@@ -1,40 +1,61 @@
 import { Tabs } from 'expo-router';
-import { Image, Text, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useAuth } from '@/lib/auth';
+import { useQuickAdd } from '@/components/QuickAdd';
+import { Ionicons, IconName } from '@/components/ui';
 import { C } from '@/lib/theme';
 
-function Brand() {
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <Image source={require('@/assets/images/logo.png')} style={{ width: 26, height: 26 }} />
-      <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700' }}>IKR Accounts</Text>
-    </View>
-  );
-}
-
+/**
+ * Bottom navigation, the pattern of mainstream finance apps: Home, Activity, a raised "+" for a new entry,
+ * Approvals and Reports. Projects and the account live on the Home screen.
+ */
 export default function TabsLayout() {
   const { me, pending } = useAuth();
-  const icon = (name: keyof typeof Ionicons.glyphMap) => ({ color, size }: { color: any; size: number }) => <Ionicons name={name} size={size} color={color} />;
+  const { open, canAdd } = useQuickAdd();
+  const icon = (name: string) => ({ color, focused }: { color: any; focused: boolean }) =>
+    <Ionicons name={(focused ? name : `${name}-outline`) as IconName} size={23} color={color} />;
+  const approvals = !!(me?.can.check || me?.can.make);
   return (
     <Tabs
       screenOptions={{
-        headerStyle: { backgroundColor: C.side }, headerTintColor: '#fff', headerTitle: () => <Brand />,
-        tabBarActiveTintColor: C.brand, tabBarInactiveTintColor: C.muted, tabBarLabelStyle: { fontSize: 11 },
+        headerShown: false,
+        tabBarActiveTintColor: C.ink, tabBarInactiveTintColor: C.faint,
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
+        tabBarStyle: { backgroundColor: C.surface, borderTopColor: C.line, height: 64, paddingTop: 6 },
         sceneStyle: { backgroundColor: C.bg },
       }}>
-      <Tabs.Screen name="index" options={{ title: 'Dashboard', tabBarIcon: icon('grid-outline') }} />
-      <Tabs.Screen name="transactions" options={{ title: 'Transactions', tabBarIcon: icon('swap-vertical-outline') }} />
+      <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: icon('home') }} />
+      <Tabs.Screen name="activity" options={{ title: 'Activity', tabBarIcon: icon('list') }} />
+      <Tabs.Screen
+        name="add"
+        options={!canAdd ? { href: null } : {
+          title: '',
+          tabBarButton: () => (
+            <View style={st.addWrap}>
+              <Pressable onPress={() => open()} style={({ pressed }) => [st.add, pressed && { transform: [{ scale: 0.94 }] }]} accessibilityLabel="New entry" accessibilityRole="button">
+                <Ionicons name="add" size={30} color="#fff" />
+              </Pressable>
+            </View>
+          ),
+        }}
+      />
       <Tabs.Screen
         name="approvals"
         options={{
-          title: 'Approvals', tabBarIcon: icon('checkmark-circle-outline'),
+          title: 'Approvals', tabBarIcon: icon('checkmark-done-circle'), href: approvals ? undefined : null,
           tabBarBadge: me?.can.check && pending > 0 ? (pending > 99 ? '99+' : pending) : undefined,
-          tabBarBadgeStyle: { backgroundColor: C.brand },
+          tabBarBadgeStyle: { backgroundColor: C.brand, fontSize: 10, fontWeight: '700' },
         }}
       />
-      <Tabs.Screen name="projects" options={{ title: 'Projects', tabBarIcon: icon('folder-outline') }} />
-      <Tabs.Screen name="more" options={{ title: 'More', tabBarIcon: icon('person-circle-outline') }} />
+      <Tabs.Screen name="reports" options={{ title: 'Reports', tabBarIcon: icon('pie-chart') }} />
     </Tabs>
   );
 }
+
+const st = StyleSheet.create({
+  addWrap: { flex: 1, alignItems: 'center' },
+  add: {
+    width: 54, height: 54, borderRadius: 20, backgroundColor: C.brand, alignItems: 'center', justifyContent: 'center', marginTop: -14,
+    shadowColor: C.brand, shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }, elevation: 6,
+  },
+});

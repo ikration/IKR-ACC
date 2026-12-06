@@ -1,32 +1,35 @@
 import { useState } from 'react';
-import { Alert as RNAlert, Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Alert as RNAlert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { api } from '@/lib/api';
-import { useApi } from '@/lib/useApi';
+import { useQuery } from '@/lib/useQuery';
 import { useAuth } from '@/lib/auth';
-import { C } from '@/lib/theme';
+import { booksChanged } from '@/lib/store';
+import { fmtAmt } from '@/lib/format';
+import { C, S, shadow } from '@/lib/theme';
 import type { Txn } from '@/lib/types';
-import { TxnItem } from '@/components/TxnItem';
-import { Alert, Button, ErrorBox, Loading, Muted } from '@/components/ui';
+import { TxnRow } from '@/components/TxnRow';
+import { Button, Empty, Notice, ScreenTitle, Segmented, SkeletonList } from '@/components/ui';
 
 type Data = { canCheck: boolean; canMake: boolean; queue: Txn[]; waiting: number; page: number; pages: number; mine: Txn[] };
 
+/** Checkers approve entries in bulk (select, then Approve); makers follow their pending and rejected entries. */
 export default function Approvals() {
-  const { data, error, loading, refreshing, reload, reloadQuiet } = useApi<Data>('/approvals');
+  const { data, error, loading, refreshing, refresh } = useQuery<Data>('/approvals', { staleMs: 10_000 });
   const { refreshMe } = useAuth();
+  const [tab, setTab] = useState<'queue' | 'mine'>('queue');
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const insets = useSafeAreaInsets();
-  if (loading && !data) return <Loading />;
 
+  const showQueue = data ? (data.canCheck && (tab === 'queue' || !data.canMake)) : tab === 'queue';
+  const list = (showQueue ? data?.queue : data?.mine) ?? [];
+  const allOn = list.length > 0 && list.every((t) => sel.has(t.id));
+  const selTotal = list.filter((t) => sel.has(t.id)).reduce((x, t) => x + Number(t.amount), 0);
   const toggle = (id: number) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const all = data?.queue ?? [];
-  const allOn = all.length > 0 && all.every((t) => sel.has(t.id));
 
   const approve = () => {
     const ids = [...sel];
-    RNAlert.alert('Approve entries', `Approve ${ids.length} selected entr${ids.length === 1 ? 'y' : 'ies'}? They count in the balances at once.`, [
+    RNAlert.alert('Approve entries', `Approve ${ids.length} entr${ids.length === 1 ? 'y' : 'ies'} (AED ${fmtAmt(selTotal)})? They count in the balances at once.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Approve', onPress: async () => {
@@ -37,62 +40,60 @@ export default function Approvals() {
             setMsg(r.failed.length
               ? { kind: 'err', text: `${r.approved.length} approved. ${r.failed.length} could not be approved: ${r.failed[0].error}` }
               : { kind: 'ok', text: `${r.approved.length} entr${r.approved.length === 1 ? 'y' : 'ies'} approved.` });
-            reloadQuiet(); refreshMe();
-          } catch (e: any) {
-            setMsg({ kind: 'err', text: e.message });
-          } finally { setBusy(false); }
+            booksChanged(); refreshMe();
+          } catch (e: any) { setMsg({ kind: 'err', text: e.message }); } finally { setBusy(false); }
         },
       },
     ]);
   };
 
-  const sections = [
-    ...(data?.canCheck ? [{ key: 'queue', title: `Waiting for your check (${data.waiting})`, data: data.queue }] : []),
-    ...(data?.canMake ? [{ key: 'mine', title: `My pending and rejected entries (${data.mine.length})`, data: data.mine }] : []),
-  ];
-
   return (
-    <View style={{ flex: 1 }}>
-      <SectionList
-        sections={sections}
-        keyExtractor={(t, i) => `${t.id}:${i}`}
-        stickySectionHeadersEnabled={false}
-        ListHeaderComponent={
-          <View style={{ padding: 16, paddingBottom: 0 }}>
-            <Muted>Checkers approve or reject entries made by makers. A maker cannot approve their own entry. Entries made by an admin are approved when saved.</Muted>
-            {error && <View style={{ marginTop: 12 }}><ErrorBox message={error} onRetry={reload} /></View>}
-            {msg && <View style={{ marginTop: 12 }}><Alert kind={msg.kind}>{msg.text}</Alert></View>}
-            {data && !data.canCheck && !data.canMake && <View style={{ marginTop: 12 }}><Alert>Your role does not take part in approvals.</Alert></View>}
-          </View>
-        }
-        renderSectionHeader={({ section }) => (
-          <View style={st.secHead}>
-            <Text style={st.secTitle}>{section.title}</Text>
-            {section.key === 'queue' && all.length > 0 && (
-              <Pressable onPress={() => setSel(allOn ? new Set() : new Set(all.map((t) => t.id)))} hitSlop={8}>
-                <Text style={{ color: C.brand, fontWeight: '600' }}>{allOn ? 'Clear' : 'Select all'}</Text>
-              </Pressable>
-            )}
-          </View>
-        )}
-        renderItem={({ item, section }) => section.key === 'queue'
-          ? <TxnItem t={item} selected={sel.has(item.id)} onSelect={() => toggle(item.id)} />
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <ScreenTitle title="Approvals" sub={data?.canCheck ? `${data.waiting} waiting for a checker` : 'Your entries that are not approved yet'} />
+      {data?.canCheck && data.canMake && (
+        <Segmented style={{ marginHorizontal: S.lg, marginBottom: S.sm }} value={tab} onChange={(v) => { setTab(v); setSel(new Set()); }}
+          options={[['queue', `To check (${data.waiting})`], ['mine', `My entries (${data.mine.length})`]]} />
+      )}
+      <FlatList
+        data={list}
+        keyExtractor={(t) => String(t.id)}
+        renderItem={({ item }) => showQueue
+          ? <TxnRow t={item} selected={sel.has(item.id)} onSelect={() => toggle(item.id)} />
           : (
             <View>
-              <TxnItem t={item} />
+              <TxnRow t={item} />
               {item.status === 'rejected' && item.reject_reason ? <Text style={st.reason}>Rejected: {item.reject_reason}</Text> : null}
             </View>
           )}
-        renderSectionFooter={({ section }) => section.data.length === 0
-          ? <Muted style={{ paddingHorizontal: 16, paddingVertical: 12 }}>{section.key === 'queue' ? 'Nothing to check. 🎉' : 'None.'}</Muted>
-          : section.key === 'queue' && data && data.pages > 1 ? <Muted style={{ padding: 16 }}>Showing the oldest 50 of {data.waiting}. Approve these to see the next ones.</Muted> : null}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { reload(); refreshMe(); }} colors={[C.brand]} />}
-        contentContainerStyle={{ paddingBottom: sel.size ? 90 : 24 }}
+        ItemSeparatorComponent={() => <View style={st.sep} />}
+        ListHeaderComponent={
+          <View style={{ paddingHorizontal: S.lg }}>
+            {error && <Notice kind="err" onRetry={refresh}>{error}</Notice>}
+            {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
+            {data && !data.canCheck && !data.canMake && <Notice>Your role does not take part in approvals.</Notice>}
+            {showQueue && list.length > 0 && (
+              <View style={st.bar0}>
+                <Text style={st.hint}>Tap an entry to open it; tick to approve in bulk.</Text>
+                <Pressable onPress={() => setSel(allOn ? new Set() : new Set(list.map((t) => t.id)))} hitSlop={8}>
+                  <Text style={st.link}>{allOn ? 'Clear' : 'Select all'}</Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        }
+        ListEmptyComponent={loading ? <SkeletonList /> : showQueue
+          ? <Empty icon="checkmark-done-circle-outline" title="All caught up" text="Nothing is waiting for your check." />
+          : <Empty icon="document-text-outline" title="No open entries" text="Your pending and rejected entries show here." />}
+        ListFooterComponent={showQueue && data && data.pages > 1 ? <Text style={[st.hint, { padding: S.lg }]}>Showing the oldest 50 of {data.waiting}. Approve these to see the next ones.</Text> : <View style={{ height: 110 }} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { refresh(); refreshMe(); }} colors={[C.brand]} />}
       />
       {sel.size > 0 && (
-        <View style={[st.bar, { paddingBottom: 12 + insets.bottom * 0 }]}>
-          <Text style={{ flex: 1, color: C.ink, fontWeight: '600' }}>{sel.size} selected</Text>
-          <Button title={`Approve selected (${sel.size})`} kind="good" icon="checkmark" onPress={approve} busy={busy} />
+        <View style={st.bar}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: C.ink, fontWeight: '800' }}>{sel.size} selected</Text>
+            <Text style={st.hint}>AED {fmtAmt(selTotal)}</Text>
+          </View>
+          <Button title="Approve" kind="good" icon="checkmark-done" onPress={approve} busy={busy} />
         </View>
       )}
     </View>
@@ -100,8 +101,10 @@ export default function Approvals() {
 }
 
 const st = StyleSheet.create({
-  secHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 18, paddingBottom: 8 },
-  secTitle: { fontSize: 17, fontWeight: '700', color: C.ink, flex: 1 },
-  reason: { backgroundColor: C.badSoft, color: C.bad, paddingHorizontal: 16, paddingVertical: 6, fontSize: 13 },
-  bar: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: C.line, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.line, marginLeft: 68 },
+  reason: { backgroundColor: C.badSoft, color: C.bad, paddingHorizontal: S.lg, paddingVertical: 8, fontSize: 13 },
+  bar0: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: S.sm },
+  hint: { color: C.muted, fontSize: 12.5 },
+  link: { color: C.brand, fontWeight: '700' },
+  bar: { position: 'absolute', left: S.md, right: S.md, bottom: S.md, backgroundColor: C.surface, borderRadius: 18, padding: S.md, flexDirection: 'row', alignItems: 'center', gap: 12, ...shadow, elevation: 8 },
 });
