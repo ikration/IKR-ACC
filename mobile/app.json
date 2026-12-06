@@ -1,0 +1,61 @@
+{
+  "expo": {
+    "name": "IKR Accounts",
+    "slug": "ikr-accounts",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "ikraccounts",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "com.ikration.accounts",
+      "adaptiveIcon": {
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "softwareKeyboardLayoutMode": "resize",
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "com.ikration.accounts"
+    },
+    "web": {
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#2A1A12",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 120
+        }
+      ],
+      "expo-secure-store",
+      "@react-native-community/datetimepicker",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "IKR Accounts uses your photos to attach receipts and invoices to entries.",
+          "cameraPermission": "IKR Accounts uses the camera to photograph receipts and invoices for entries.",
+          "microphonePermission": false
+        }
+      ],
+      "./plugins/withReleaseSigning",
+      "expo-sharing"
+    ],
+    "extra": {
+      "apiUrl": "https://ikracc.vercel.app"
+    },
+    "experiments": {
+      "typedRoutes": false,
+      "reactCompiler": true
+    }
+  }
+}

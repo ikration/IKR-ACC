@@ -47,9 +47,33 @@ export async function destroySession() {
 
 type SessionRow = { user_id: number; mfa_pending: boolean; idle_ok: boolean; id: string };
 
+/**
+ * The session token: the web portal's cookie, or for the mobile app an `Authorization: Bearer <token>` header.
+ * Both are rows of the same sessions table, with the same idle timeout, expiry, 2FA and lockout rules.
+ */
+export async function sessionToken(): Promise<string | undefined> {
+  const c = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (c) return c;
+  const h = (await headers()).get('authorization') || '';
+  const m = h.match(/^Bearer\s+([\w-]{20,200})$/i);
+  return m ? m[1] : undefined;
+}
+
+/** For the mobile app: a new session whose token is returned to the caller instead of being set as a cookie. */
+export async function createTokenSession(userId: number, mfaPending: boolean): Promise<string> {
+  const s = await getSettings();
+  const token = crypto.randomBytes(32).toString('base64url');
+  const h = await headers();
+  await q(
+    `INSERT INTO sessions(id, user_id, mfa_pending, expires_at, ip, user_agent)
+     VALUES ($1,$2,$3, now() + ($4 || ' hours')::interval, $5, $6)`,
+    [sha256(token), userId, mfaPending, String(s.session_max_hours), await clientIp(), ('IKR mobile · ' + (h.get('user-agent') || '')).slice(0, 300)],
+  );
+  return token;
+}
+
 async function currentSession(): Promise<SessionRow | null> {
-  const jar = await cookies();
-  const t = jar.get(SESSION_COOKIE)?.value;
+  const t = await sessionToken();
   if (!t) return null;
   const s = await getSettings();
   const row = await q1<SessionRow>(
@@ -82,8 +106,7 @@ const toUser = (u: any): User => ({
  * the page and its components share it.
  */
 export const getUser = cache(async (): Promise<User | null> => {
-  const jar = await cookies();
-  const t = jar.get(SESSION_COOKIE)?.value;
+  const t = await sessionToken();
   if (!t) return null;
   const st = await getSettings();
   const row = await q1<any>(
@@ -110,8 +133,7 @@ export async function getPendingMfaUserId(): Promise<number | null> {
 }
 
 export async function completeMfa() {
-  const jar = await cookies();
-  const t = jar.get(SESSION_COOKIE)?.value;
+  const t = await sessionToken();
   if (t) await q('UPDATE sessions SET mfa_pending=false, last_seen_at=now() WHERE id=$1', [sha256(t)]);
 }
 

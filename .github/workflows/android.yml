@@ -1,56 +1,68 @@
 name: Android app
 
-# Builds the IKR Accounts Android app (Trusted Web Activity around the portal).
-# - On pull requests that touch android/: an unsigned debug build, as a check.
-# - Run manually (Actions > Android app > Run workflow): a signed release .aab for Google Play
-#   and a signed .apk for direct install, uploaded as the "ikr-accounts-android" artifact.
-# - On every push to main that touches the app: IKR-Accounts.apk is published on the
-#   "android-latest" GitHub release for direct download and install on phones.
+# Builds the IKR Accounts Android app: a native React Native (Expo) app in mobile/ that talks to the portal's
+# JSON API (/api/mobile/*). No EAS account is needed: the native project is generated with `expo prebuild`
+# and built with Gradle on the GitHub runner.
+# - On pull requests that touch the app: a release APK, uploaded as the "ikr-accounts-android" artifact (a check).
+# - On every push to main that touches the app: IKR-Accounts.apk is published on the "android-latest" release.
+# - Run manually (Actions > Android app > Run workflow) on any branch: on main it publishes "android-latest";
+#   on another branch it publishes a pre-release "android-preview" to try before merging.
 #
-# Secrets used for a signed release (Settings > Secrets and variables > Actions):
-#   ANDROID_KEYSTORE_BASE64   the upload keystore (.jks), base64-encoded
-#   ANDROID_KEYSTORE_PASSWORD keystore password
-#   ANDROID_KEY_ALIAS         key alias (e.g. upload)
-#   ANDROID_KEY_PASSWORD      key password (often the same as the keystore password)
+# Signing: with the Play upload key when these secrets exist (Settings > Secrets and variables > Actions):
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# Otherwise with the committed test key (mobile/credentials/test-signing.keystore), so each APK installs over the last.
 
 on:
   push:
     branches: [main]
-    paths: ['android/**', '.github/workflows/android.yml']
+    paths: ['mobile/**', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', '.github/workflows/android.yml']
+    paths: ['mobile/**', '.github/workflows/android.yml']
   workflow_dispatch:
     inputs:
-      host:
-        description: 'Portal domain (no https://). Blank = value in android/gradle.properties'
-        required: false
-      version_code:
-        description: 'Version code (must go up by 1 for every Play upload). Blank = gradle.properties'
-        required: false
       version_name:
-        description: 'Version name shown to users, e.g. 1.0.1. Blank = gradle.properties'
+        description: 'Version name shown to users, e.g. 2.0.1. Blank = mobile/app.json'
         required: false
       create_keystore:
-        description: 'First time only: create a new upload keystore (needs ANDROID_KEYSTORE_PASSWORD secret)'
+        description: 'First time only: create a new upload keystore for Google Play (needs ANDROID_KEYSTORE_PASSWORD secret)'
         type: boolean
         default: false
 
 permissions:
-  contents: write  # to publish the APK as the "android-latest" GitHub release
+  contents: write  # to publish the APK as a GitHub release
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     defaults:
       run:
-        working-directory: android
+        working-directory: mobile
     steps:
       - uses: actions/checkout@v4
+      # version code always goes up, so a new APK installs over the old one (the earlier web-wrapper app used 100+)
+      - name: Version code
+        run: echo "ANDROID_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> $GITHUB_ENV
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
 
       - name: Create a new upload keystore
         if: github.event_name == 'workflow_dispatch' && inputs.create_keystore
@@ -63,8 +75,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/newkey"
           cp "$RUNNER_TEMP/upload.jks" "$RUNNER_TEMP/newkey/upload.jks"
           base64 -w0 "$RUNNER_TEMP/upload.jks" > "$RUNNER_TEMP/newkey/upload.jks.base64.txt"
-          echo "New keystore created. Download the 'new-upload-keystore' artifact, keep upload.jks somewhere safe," >> $GITHUB_STEP_SUMMARY
-          echo "then save the contents of upload.jks.base64.txt as the ANDROID_KEYSTORE_BASE64 secret, and set ANDROID_KEY_ALIAS=upload and ANDROID_KEY_PASSWORD to the same password." >> $GITHUB_STEP_SUMMARY
+          echo "New keystore created. Download the 'new-upload-keystore' artifact and keep upload.jks safe; save upload.jks.base64.txt as the ANDROID_KEYSTORE_BASE64 secret, ANDROID_KEY_ALIAS=upload, ANDROID_KEY_PASSWORD=the same password." >> $GITHUB_STEP_SUMMARY
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> $GITHUB_ENV
           echo "ANDROID_KEY_ALIAS=upload" >> $GITHUB_ENV
           echo "ANDROID_KEYSTORE_PASSWORD=$PASS" >> $GITHUB_ENV
@@ -79,69 +90,69 @@ jobs:
           retention-days: 1
 
       - name: Use the saved keystore
-        if: github.event_name == 'workflow_dispatch' && !inputs.create_keystore
+        if: github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.create_keystore)
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEYPASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KS" ]; then echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: building a test-signed APK only (not for Google Play)."; exit 0; fi
+          if [ -z "$KS" ]; then echo "::notice::No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with the test key (fine for direct install, not for Google Play)."; exit 0; fi
           echo "$KS" | base64 -d > "$RUNNER_TEMP/upload.jks"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> $GITHUB_ENV
           echo "ANDROID_KEYSTORE_PASSWORD=$PASS" >> $GITHUB_ENV
           echo "ANDROID_KEY_ALIAS=$ALIAS" >> $GITHUB_ENV
           echo "ANDROID_KEY_PASSWORD=${KEYPASS:-$PASS}" >> $GITHUB_ENV
 
-      - name: Build
+      - name: Set the version name
+        if: inputs.version_name != ''
         env:
-          HOST: ${{ inputs.host }}
-          VCODE: ${{ inputs.version_code }}
           VNAME: ${{ inputs.version_name }}
-        run: |
-          ARGS=""
-          [ -n "$HOST" ] && ARGS="$ARGS -PtwaHost=$HOST"
-          [ -n "$VCODE" ] && ARGS="$ARGS -PtwaVersionCode=$VCODE"
-          [ -n "$VNAME" ] && ARGS="$ARGS -PtwaVersionName=$VNAME"
-          # Version code always goes up, so a new APK installs over the old one.
-          [ -z "$VCODE" ] && ARGS="$ARGS -PtwaVersionCode=$((100 + ${{ github.run_number }}))"
-          if [ -n "$ANDROID_KEYSTORE_PATH" ]; then
-            ./gradlew --no-daemon $ARGS bundleRelease assembleRelease
-          else
-            # No Play keystore: release build signed with the committed test key (for sideloading only).
-            ./gradlew --no-daemon $ARGS assembleRelease
-          fi
+        run: node -e "const f='app.json';const j=require('./'+f);j.expo.version=process.env.VNAME;require('fs').writeFileSync(f,JSON.stringify(j,null,2))"
 
-      - name: Signing fingerprint for assetlinks
-        if: env.ANDROID_KEYSTORE_PATH != ''
+      - name: Generate the native Android project
+        run: npx expo prebuild --platform android --no-install
+        env:
+          CI: 1
+
+      - name: Build
+        working-directory: mobile/android
         run: |
-          FP=$(keytool -list -v -keystore "$ANDROID_KEYSTORE_PATH" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk '/SHA256:/{print $2; exit}')
-          echo "### Upload key SHA-256 fingerprint" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "$FP" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "Add it (and the Play Console 'App signing key' SHA-256) to ANDROID_CERT_SHA256 in Vercel, comma-separated." >> $GITHUB_STEP_SUMMARY
+          TASKS="assembleRelease"
+          [ -n "$ANDROID_KEYSTORE_PATH" ] && TASKS="$TASKS bundleRelease"
+          ./gradlew --no-daemon $TASKS -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
 
       - name: Collect outputs
         run: |
           mkdir -p out
-          find app/build/outputs -name '*.aab' -o -name '*.apk' | xargs -I{} cp {} out/
-          cp app/build/outputs/apk/release/app-release.apk out/IKR-Accounts.apk
+          cp android/app/build/outputs/apk/release/app-release.apk out/IKR-Accounts.apk
+          find android/app/build/outputs/bundle -name '*.aab' -exec cp {} out/ \; 2>/dev/null || true
           ls -la out
+          echo "### APK" >> $GITHUB_STEP_SUMMARY
+          echo "Version code $ANDROID_VERSION_CODE, $(du -h out/IKR-Accounts.apk | cut -f1)." >> $GITHUB_STEP_SUMMARY
 
       - name: Publish APK as the android-latest release
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete android-latest --cleanup-tag --yes || true
           gh release create android-latest out/IKR-Accounts.apk \
             --target "$GITHUB_SHA" --title "IKR Accounts Android app (latest)" \
-            --notes "Tap **IKR-Accounts.apk** below on your Android phone to download, then open it to install (allow 'Install unknown apps' if asked). Built from ${GITHUB_SHA::7}, version code $((100 + ${{ github.run_number }}))."
+            --notes "Native Android app for the IKR Accounts portal. Tap **IKR-Accounts.apk** below on your Android phone to download, then open it to install (allow 'Install unknown apps' if asked). It installs over the earlier app. Built from ${GITHUB_SHA::7}, version code $ANDROID_VERSION_CODE."
 
+      - name: Publish APK as the android-preview pre-release
+        if: github.ref != 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-preview --cleanup-tag --yes || true
+          gh release create android-preview out/IKR-Accounts.apk --prerelease \
+            --target "$GITHUB_SHA" --title "IKR Accounts Android app (preview from ${GITHUB_REF_NAME})" \
+            --notes "Preview build from branch ${GITHUB_REF_NAME} (${GITHUB_SHA::7}), version code $ANDROID_VERSION_CODE. Download **IKR-Accounts.apk** on an Android phone and open it to install."
 
       - uses: actions/upload-artifact@v4
         with:
           name: ikr-accounts-android
-          path: android/out
+          path: mobile/out
           retention-days: 14
