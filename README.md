@@ -96,7 +96,7 @@ Notes for Vercel:
 
 ## Install on phones
 
-- **Android app (Google Play):** see [android/README.md](android/README.md). The app is built by the *Android app* GitHub workflow.
+- **Android app:** a native React Native app in [mobile/](mobile/README.md), using the portal's JSON API (`/api/mobile/*`). The *Android app* GitHub workflow builds it and publishes `IKR-Accounts.apk` on the `android-latest` release.
 - **Without the store:** open the portal in Chrome (Android) or Safari (iPhone) and choose *Add to Home screen* / *Install app*. It opens full-screen with the IKR icon.
 
 ## Configuration (`.env`)
