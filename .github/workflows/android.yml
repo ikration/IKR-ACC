@@ -42,11 +42,11 @@ jobs:
     defaults:
       run:
         working-directory: mobile
-    env:
-      # version code always goes up, so a new APK installs over the old one (the earlier web-wrapper app used 100+)
-      ANDROID_VERSION_CODE: ${{ 1000 + github.run_number }}
     steps:
       - uses: actions/checkout@v4
+      # version code always goes up, so a new APK installs over the old one (the earlier web-wrapper app used 100+)
+      - name: Version code
+        run: echo "ANDROID_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> $GITHUB_ENV
       - uses: actions/setup-node@v4
         with:
           node-version: 22
