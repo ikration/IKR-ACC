@@ -17,6 +17,13 @@ const P: Record<string, string> = {
   plus: 'M12 5v14M5 12h14',
   shared: 'M12 2v20M12 12L4 20M12 12l8 8M4 4h16',
   trading: 'M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8',
+  trend: 'M3 17l6-6 4 4 8-8M14 7h7v7',
+  bars: 'M3 21h18M6 17V10M11 17V5M16 17v-5M21 17V8',
+  pie: 'M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10z',
+  clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M12 6v6l4 2',
+  cash: 'M2 6h20v12H2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M6 12h.01M18 12h.01',
+  list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  layers: 'M12 2l10 5-10 5L2 7zM2 17l10 5 10-5M2 12l10 5 10-5',
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof P | string; size?: number }) {

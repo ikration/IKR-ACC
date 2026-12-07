@@ -1,89 +1,98 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, RefreshControl, Text, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
-import { api } from '@/lib/api';
-import { fmtAmt } from '@/lib/format';
-import { C } from '@/lib/theme';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
+import { api, qs } from '@/lib/api';
+import { useQuery } from '@/lib/useQuery';
+import { dayLabel, fmtAmt } from '@/lib/format';
+import { C, S } from '@/lib/theme';
 import type { Txn, TxnPage } from '@/lib/types';
-import { TxnItem } from './TxnItem';
-import { ErrorBox, Muted } from './ui';
+import { TxnRow } from './TxnRow';
+import { Empty, Notice, SkeletonList } from './ui';
 
-/** Entries from /transactions with the given filters, 50 at a time, loading more as you scroll. */
-export function TxnList({ query, header, showShares, partners, empty = 'No entries match.' }: {
+/**
+ * Entries from /transactions with the given filters, grouped by day, 50 at a time and more as you scroll.
+ * The first page comes through the cache, so the list shows at once on a return visit.
+ */
+export function TxnList({ query, header, showShares, partners, empty = 'No entries match.', footerSpace = 100 }: {
   query: Record<string, string | number | undefined>; header?: React.ReactElement; showShares?: boolean;
-  partners?: { id: number; short_name: string }[]; empty?: string;
+  partners?: { id: number; short_name: string }[]; empty?: string; footerSpace?: number;
 }) {
-  const qs = Object.entries(query).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&');
-  const [rows, setRows] = useState<Txn[]>([]);
-  const [meta, setMeta] = useState<Omit<TxnPage, 'rows'> | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [more, setMore] = useState(false);
-  const seq = useRef(0);
-  const first = useRef(true);
+  const base = `/transactions?${qs({ ...query, shares: showShares ? 1 : undefined })}`;
+  const first = useQuery<TxnPage>(`${base}&page=1`, { staleMs: 20_000 });
+  const [more, setMore] = useState<{ base: string; rows: Txn[]; page: number } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const busy = useRef(false);
 
-  const load = useCallback(async (mode: 'load' | 'refresh' | 'quiet') => {
-    const n = ++seq.current;
-    if (mode === 'load') setLoading(true);
-    if (mode === 'refresh') setRefreshing(true);
+  const extra = more?.base === base ? more : null;
+  const rows = useMemo(() => {
+    const r = [...(first.data?.rows ?? [])];
+    const seen = new Set(r.map((t) => t.id));
+    for (const t of extra?.rows ?? []) if (!seen.has(t.id)) { r.push(t); seen.add(t.id); }
+    return r;
+  }, [first.data, extra]);
+  const page = extra?.page ?? 1;
+  const pages = first.data?.pages ?? 1;
+
+  const loadMore = useCallback(async () => {
+    if (busy.current || !first.data || page >= pages) return;
+    busy.current = true; setLoadingMore(true);
     try {
-      const r = await api<TxnPage>(`/transactions?${qs}${showShares ? '&shares=1' : ''}&page=1`);
-      if (n !== seq.current) return;
-      setRows(r.rows);
-      const { rows: _, ...m } = r;
-      setMeta(m);
-      setError(null);
-    } catch (e: any) {
-      if (n === seq.current) setError(e.message);
-    } finally {
-      if (n === seq.current) { setLoading(false); setRefreshing(false); }
+      const r = await api<TxnPage>(`${base}&page=${page + 1}`);
+      setMore((m) => ({ base, page: page + 1, rows: [...(m?.base === base ? m.rows : []), ...r.rows] }));
+    } catch (e: any) { setErr(e.message); } finally { busy.current = false; setLoadingMore(false); }
+  }, [base, first.data, page, pages]);
+
+  // group by day, newest first as the server sorts
+  const sections = useMemo(() => {
+    const out: { title: string; total: number; data: Txn[] }[] = [];
+    for (const t of rows) {
+      const title = dayLabel(t.txn_date);
+      let sec = out[out.length - 1];
+      if (!sec || sec.title !== title) { sec = { title, total: 0, data: [] }; out.push(sec); }
+      sec.data.push(t);
     }
-  }, [qs, showShares]);
+    return out;
+  }, [rows]);
 
-  useEffect(() => { load('load'); }, [load]);
-  useFocusEffect(useCallback(() => { if (first.current) { first.current = false; return; } load('quiet'); }, [load]));
-
-  const loadMore = async () => {
-    if (!meta || more || meta.page >= meta.pages) return;
-    setMore(true);
-    const n = seq.current;
-    try {
-      const r = await api<TxnPage>(`/transactions?${qs}${showShares ? '&shares=1' : ''}&page=${meta.page + 1}`);
-      if (n !== seq.current) return;
-      setRows((x) => [...x, ...r.rows.filter((t) => !x.some((y) => y.id === t.id))]);
-      const { rows: _, ...m } = r;
-      setMeta(m);
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setMore(false);
-    }
-  };
-
-  const summary = meta && (
-    <View style={{ paddingHorizontal: 16, paddingVertical: 8, backgroundColor: C.bg }}>
-      <Text style={{ color: C.muted, fontSize: 13 }}>
-        {meta.count.toLocaleString('en-US')} entr{meta.count === 1 ? 'y' : 'ies'} · approved total <Text style={{ color: C.ink, fontWeight: '700' }}>AED {fmtAmt(meta.approvedTotal)}</Text>
-      </Text>
-      {showShares && partners && Object.keys(meta.shareTotals).length > 0 && (
-        <Text style={{ color: C.muted, fontSize: 13 }}>{partners.map((p) => `${p.short_name} ${fmtAmt(meta.shareTotals[p.id] ?? 0)}`).join('  ·  ')}</Text>
-      )}
-    </View>
-  );
-
+  const meta = first.data;
   return (
-    <FlatList
-      data={rows}
+    <SectionList
+      sections={sections}
       keyExtractor={(t) => String(t.id)}
-      renderItem={({ item }) => <TxnItem t={item} showShares={showShares} />}
-      ListHeaderComponent={<>{header}{error && <View style={{ padding: 16, paddingBottom: 0 }}><ErrorBox message={error} onRetry={() => load('load')} /></View>}{summary}</>}
-      ListEmptyComponent={loading ? <ActivityIndicator style={{ marginTop: 40 }} color={C.brand} size="large" /> : <Muted style={{ padding: 24, textAlign: 'center' }}>{empty}</Muted>}
-      ListFooterComponent={more ? <ActivityIndicator style={{ margin: 16 }} color={C.brand} /> : <View style={{ height: 90 }} />}
+      renderItem={({ item }) => <TxnRow t={item} showShares={showShares} />}
+      renderSectionHeader={({ section }) => <Text style={st.day}>{section.title}</Text>}
+      stickySectionHeadersEnabled
+      ListHeaderComponent={
+        <>
+          {header}
+          {(first.error || err) && <View style={{ paddingHorizontal: S.lg }}><Notice kind="err" onRetry={first.refresh}>{first.error || err}</Notice></View>}
+          {meta && meta.count > 0 && (
+            <View style={st.summary}>
+              <Text style={st.summaryText}>
+                {meta.count.toLocaleString('en-US')} entr{meta.count === 1 ? 'y' : 'ies'}
+                {query.type ? <> · approved total <Text style={{ color: C.ink, fontWeight: '700' }}>{fmtAmt(meta.approvedTotal)}</Text></> : null}
+              </Text>
+              {showShares && partners && Object.keys(meta.shareTotals).length > 0 && (
+                <Text style={st.summaryText}>{partners.map((p) => `${p.short_name} ${fmtAmt(meta.shareTotals[p.id] ?? 0)}`).join('  ·  ')}</Text>
+              )}
+            </View>
+          )}
+        </>
+      }
+      ListEmptyComponent={first.loading ? <SkeletonList n={8} /> : <Empty icon="search-outline" title={empty} />}
+      ListFooterComponent={loadingMore ? <ActivityIndicator style={{ margin: 16 }} color={C.brand} /> : <View style={{ height: footerSpace }} />}
       onEndReached={loadMore}
-      onEndReachedThreshold={0.5}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} colors={[C.brand]} />}
+      onEndReachedThreshold={0.6}
+      refreshControl={<RefreshControl refreshing={first.refreshing} onRefresh={() => { setMore(null); first.refresh(); }} colors={[C.brand]} />}
       keyboardShouldPersistTaps="handled"
+      initialNumToRender={14}
+      windowSize={9}
     />
   );
 }
+
+const st = StyleSheet.create({
+  day: { backgroundColor: C.bg, color: C.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.3, paddingHorizontal: S.lg, paddingTop: 14, paddingBottom: 6, textTransform: 'uppercase' },
+  summary: { paddingHorizontal: S.lg, paddingTop: 4 },
+  summaryText: { color: C.muted, fontSize: 12.5 },
+});

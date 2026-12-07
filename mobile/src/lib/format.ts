@@ -35,3 +35,34 @@ export const ENTRY_TYPES: [string, string, string][] = [
   ['capital', 'Capital Invested', 'Partner puts money in'],
   ['transfer', 'Bank/Cash Transfer', 'Between company accounts'],
 ];
+
+/** 12,345.67 -> "12.3K", 1,250,000 -> "1.25M": for chart labels and small tiles. */
+export function fmtCompact(n: number | null | undefined): string {
+  const v = Number(n ?? 0), a = Math.abs(v), sign = v < 0 ? '-' : '';
+  if (a >= 1e6) return `${sign}${(a / 1e6).toFixed(a >= 1e7 ? 1 : 2).replace(/\.?0+$/, '')}M`;
+  if (a >= 1e3) return `${sign}${(a / 1e3).toFixed(a >= 1e4 ? 0 : 1).replace(/\.0$/, '')}K`;
+  return `${sign}${Math.round(a)}`;
+}
+
+/** Whole-number amount for big headline figures: 12,346 */
+export const fmtWhole = (n: number | null | undefined) => {
+  const v = Math.round(Number(n ?? 0));
+  return (v < 0 ? '-' : '') + Math.abs(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+};
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** A list section heading for a date: Today, Yesterday, Mon 4 Dec, or 4 Dec 2025 in another year. */
+export function dayLabel(d: string, today = new Date()): string {
+  const m = d.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return d;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const diff = Math.round((t0.getTime() - dt.getTime()) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  const md = `${dt.getDate()} ${MON[dt.getMonth()]}`;
+  return dt.getFullYear() === today.getFullYear() ? `${DAYS[dt.getDay()]} ${md}` : `${md} ${dt.getFullYear()}`;
+}
+
+/** Change from b to a in percent, or null when there is nothing to compare with. */
+export const pctChange = (a: number, b: number) => (Math.abs(b) > 0.004 ? ((a - b) / Math.abs(b)) * 100 : null);

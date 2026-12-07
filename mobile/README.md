@@ -7,21 +7,30 @@ web pages, so a maker, checker, admin or project-restricted user sees and can do
 
 ## Screens
 
+Bottom navigation: **Home · Activity · + · Approvals · Reports** (Projects and the account are on Home).
+
 - **Sign in** with e-mail and password, then the 6-digit code when two-step verification is on. The session token is
   kept in Android's secure storage; sessions end after the portal's idle timeout like on the web.
-- **Dashboard**: company bank + cash balance, receivables, balance to pay per partner, pending approvals, projects,
-  receivables by client and partner totals.
-- **Transactions**: search (text, client, project, #no, date), filter by type and status, scroll through every entry.
-- **Add / edit entry**: all 8 types with the portal's rules (project, client, head, paid by partner or company,
-  accounts, currency and rate, Equal or Custom % partner split, comments) and receipts from the camera, photos or PDFs.
-- **Entry**: all details, split, attachments (images inline, PDFs open in a viewer), and Approve / Reject / Edit /
-  Delete / Void as the user's role allows.
-- **Approvals**: the queue of entries waiting for this checker, with select-all and *Approve selected*; and the user's
-  own pending and rejected entries with the rejection reason.
-- **Projects** and a **project page** with the portal's tabs: Overview (totals, cash flow, settlement), Sales,
-  Receipts, Purchase Cost, Expenses, Undistributed Exp, Withdrawals, Capital Invested, Partner Settlement.
+- **Home**: cash & bank balance per account, this month (income, costs, net profit) against the same days last month,
+  a 6-month income vs costs chart, what needs attention (approvals, money to collect), partner balances, projects with
+  margin, and the latest entries.
+- **Activity**: every entry grouped by day, search, type chips, and status / period / "only me" in a filter sheet.
+- **+ (New entry)**: pick one of the 8 types, then the quick form: amount first, date chips (Today / Yesterday / pick),
+  project, head and payer as chips, remembered from the last entry of that type; receipts from camera, gallery or PDF;
+  currency, partner split (Equal / Custom %), method and comments under *More options*; *Save & new* for a batch.
+- **Entry**: amount and status, details, split, receipts (images inline, any file opens in the share sheet), and
+  Approve / Reject / Edit / Delete / Void as the user's role allows.
+- **Approvals**: the checker's queue with select-all and a sticky *Approve* bar showing the selected total; the
+  maker's own pending and rejected entries with the reason.
+- **Reports**: Profit & Loss (vs previous period), Monthly trend, Project P&L, Service vs Trading, Trading, Partner
+  settlement, Expenses by head, Receivables & ageing, Bank and Cash books, All transactions. Each report has period
+  presets, filters, headline figures, charts and tables, and *Share PDF* / *Share Excel*.
+- **Projects** and a **project page**: profit, margin, where the money went, cash flow, partner settlement, and the
+  entries of each type.
 
-Reports, reconciliation, settings, imports and user management stay on the web portal (*More › Open the web portal*).
+Code layout: `src/lib/theme.ts` (design tokens), `src/components/ui.tsx` and `charts.tsx` (the component kit every
+screen uses), `src/lib/store.ts` + `useQuery.ts` (a stale-while-revalidate cache saved on the phone, so screens open
+with the last data at once and refresh in the background), `src/lib/api.ts` (the portal's JSON API).
 
 ## Server
 

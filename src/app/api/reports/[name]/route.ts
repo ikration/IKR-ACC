@@ -1,6 +1,6 @@
 import { timed } from '@/lib/reqlog';
 import { getUser } from '@/lib/auth';
-import { buildReport, REPORTS } from '@/lib/reports';
+import { reportFor, REPORTS } from '@/lib/reports';
 import { readParams } from '@/lib/reportparams';
 import { toPdf, toXlsx } from '@/lib/exporters';
 import { PermissionError } from '@/lib/errors';
@@ -19,7 +19,7 @@ async function handle(req: Request, ctx: { params: Promise<{ name: string }> }):
   const url = new URL(req.url);
   let report;
   try {
-    report = await buildReport(name, u, readParams((k) => url.searchParams.get(k)));
+    report = await reportFor(name, u, readParams((k) => url.searchParams.get(k)));
   } catch (e) {
     if (e instanceof PermissionError) return new Response(e.message, { status: 403 });
     console.error('[report failed]', name, e);
